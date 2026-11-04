@@ -313,6 +313,77 @@ EXAMPLES.forEach(function (ex) {
   });
 });
 
+/* ------------------------------------------------- objective variants */
+group('objective variants (broader + targeted)');
+
+test('every build produces four objective variants', function () {
+  const result = PF.build('polish the UI for a better taste.');
+  assert.ok(Array.isArray(result.built.objectiveVariants), 'objectiveVariants must be an array');
+  assert.strictEqual(result.built.objectiveVariants.length, 4, 'expected four variants, got ' + result.built.objectiveVariants.length);
+});
+
+test('each variant has all required fields', function () {
+  const result = PF.build('write a python script to rename files.');
+  const required = ['id', 'label', 'sub', 'task', 'barToClear', 'rationale', 'changes'];
+  result.built.objectiveVariants.forEach(function (v) {
+    required.forEach(function (key) {
+      assert.ok(v[key] !== undefined && v[key] !== '', 'variant ' + v.id + ' missing ' + key);
+    });
+    assert.ok(Array.isArray(v.changes) && v.changes.length > 0, 'variant ' + v.id + ' changes must be non-empty');
+  });
+});
+
+test('variant ids are broad, targeted, action, audience', function () {
+  const result = PF.build('summarise this report.');
+  const ids = result.built.objectiveVariants.map(function (v) { return v.id; });
+  assert.deepStrictEqual(ids.sort(), ['action', 'audience', 'broad', 'targeted']);
+});
+
+test('variants are grammatically correct (capital start, period end)', function () {
+  const result = PF.build('email my boss i will be late.');
+  result.built.objectiveVariants.forEach(function (v) {
+    assert.ok(/^[A-Z]/.test(v.task), 'variant ' + v.id + ' task must start with a capital: ' + v.task);
+    assert.ok(/[.?!]$/.test(v.task), 'variant ' + v.id + ' task must end with sentence punctuation: ' + v.task);
+    /* allow a closing quote after the final period ("Sure, here you go.") */
+    assert.ok(/[.?!]["\u201d]?$/.test(v.barToClear), 'variant ' + v.id + ' bar must end with sentence punctuation: ' + v.barToClear);
+  });
+});
+
+test('audience detection does not match adjectives ("a better taste")', function () {
+  const analysis = PF.analyze('polish the UI for a better taste.');
+  assert.ok(!analysis.audience || analysis.audience === '', 'audience should be empty for "a better taste", got: ' + analysis.audience);
+});
+
+test('quantities do not match deadlines ("15 days- add this rule")', function () {
+  const analysis = PF.analyze('deleted on 15 days- add this rule');
+  assert.ok(!analysis.quantities || analysis.quantities.length === 0, 'quantities should be empty for deadline input, got: ' + JSON.stringify(analysis.quantities));
+});
+
+test('broad variant includes audience and quality bar', function () {
+  const result = PF.build('write an email.');
+  const broad = result.built.objectiveVariants.find(function (v) { return v.id === 'broad'; });
+  assert.ok(broad.task.toLowerCase().includes('write for'), 'broad variant should mention audience: ' + broad.task);
+  assert.ok(broad.task.toLowerCase().includes('specific enough'), 'broad variant should mention quality bar: ' + broad.task);
+});
+
+test('targeted variant names the deliverable format', function () {
+  const result = PF.build('write a table for beginners.');
+  const targeted = result.built.objectiveVariants.find(function (v) { return v.id === 'targeted'; });
+  assert.ok(targeted.task.toLowerCase().includes('deliver'), 'targeted variant should start with Deliver: ' + targeted.task);
+});
+
+test('action-oriented variant starts with a verb', function () {
+  const result = PF.build('debug this crash.');
+  const action = result.built.objectiveVariants.find(function (v) { return v.id === 'action'; });
+  assert.ok(/^(build|create|write|make|polish|fix|debug|review|summarise|summarize|translate|explain|decide|plan|deliver|draft|audit|check|evaluate|assess|extract|compare|analyse|analyze|refactor|improve|convert|outline|prepare|produce|generate|brainstorm|condense|localise|localize)\b/i.test(action.task), 'action variant should start with a verb: ' + action.task);
+});
+
+test('audience-first variant starts with "For"', function () {
+  const result = PF.build('write a table for beginners.');
+  const audience = result.built.objectiveVariants.find(function (v) { return v.id === 'audience'; });
+  assert.ok(audience.task.startsWith('For '), 'audience variant should start with "For": ' + audience.task);
+});
+
 /* ---------------------------------------------------------------- api layer */
 group('provider key entry (regression: the key box must not be silently locked)');
 

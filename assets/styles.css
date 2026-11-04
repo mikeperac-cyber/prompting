@@ -618,7 +618,73 @@ li.is-new .history-item { border-color: var(--accent-line); }
 .toast-out { opacity: 0; transform: translateY(6px); transition: opacity .3s ease, transform .3s ease; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
-/* -------------------------------------------------------------- responsive */
+/* ------------------------------------------------------------------ objective explorer */
+.objective-explorer {
+  margin: var(--s5) 0 var(--s6);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--paper-2);
+}
+.objective-explorer .section-head {
+  padding: var(--s4) var(--s5);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--r) var(--r) 0 0;
+}
+.objective-explorer .section-head h3 {
+  margin: 0 0 var(--s2);
+  font-size: 1rem;
+  color: var(--ink);
+}
+.objective-explorer .section-head p { margin: 0; font-size: .72rem; color: var(--ink-3); }
+
+.objective-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--s3);
+  padding: var(--s4) var(--s5);
+}
+
+.objective-card {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  padding: var(--s3);
+  cursor: pointer;
+  transition: border-color .14s ease, box-shadow .14s ease, transform .08s ease;
+}
+.objective-card:hover { border-color: var(--accent); box-shadow: var(--shadow-sm); }
+.objective-card.is-loaded { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+
+.objective-card-head { display: flex; justify-content: space-between; align-items: start; gap: var(--s2); margin-bottom: var(--s2); }
+.objective-card-label {
+  display: inline-block;
+  font-size: .7rem; font-weight: 620; text-transform: uppercase; letter-spacing: .06em;
+  color: var(--accent-ink); background: var(--accent-tint); border: 1px solid var(--accent-line);
+  border-radius: 999px; padding: 3px 10px;
+}
+.objective-card-sub {
+  font-size: .68rem; color: var(--ink-3); line-height: 1.4;
+}
+.objective-card-task {
+  font-family: var(--mono); font-size: .78rem; color: var(--ink); margin: var(--s2) 0;
+  white-space: pre-wrap; line-height: 1.5;
+}
+.objective-card-bar {
+  font-size: .7rem; color: var(--ink-2); margin-bottom: var(--s2);
+}
+.objective-card-bar b { color: var(--ink); }
+.objective-card-changes {
+  font-size: .68rem; color: var(--ink-3);
+}
+.objective-card-changes p { margin: 4px 0; padding-left: 16px; text-indent: -16px; line-height: 1.45; }
+.objective-card-changes p::before { content: '\u2192'; color: var(--accent-ink); margin-right: 6px; font-weight: 600; }
+.objective-card-rationale {
+  margin-top: var(--s2); padding-top: var(--s2); border-top: 1px solid var(--line);
+  font-size: .68rem; color: var(--ink-3); font-style: italic; line-height: 1.45;
+}
+
+/* ------------------------------------------------------------------- responsive */
 @media (max-width: 1080px) {
   .workspace { grid-template-columns: 1fr; }
   .pane-input { position: static; }

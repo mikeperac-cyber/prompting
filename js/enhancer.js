@@ -882,7 +882,10 @@
     return unique(out).slice(0, 12);
   }
 
-  var QUANTITY_UNITS = '(words?|characters?|bullets|bullet points|items|points|paragraphs?|pages?|examples|ideas|options|versions|variants|lines|days?|weeks?|hours?|minutes?|questions|columns|rows|times|steps|sources|references|alternatives|tags|hashtags|sentences?)';
+  /* Output quantities only. Time units are deliberately excluded: a user never
+     asks for "15 days" of output - "15 days" in a brief is always a deadline,
+     and treating it as a length rule corrupts the constraints section. */
+  var QUANTITY_UNITS = '(words?|characters?|bullets|bullet points|items|points|paragraphs?|pages?|examples|ideas|options|versions|variants|lines|questions|columns|rows|steps|sources|references|alternatives|tags|hashtags|sentences?)';
 
   function detectQuantities(lower) {
     var out = [], re, m;
@@ -906,6 +909,10 @@
     if (/\b(one|single)\s+(lin|sentenc|paragraph|page|word)(s|e)?\b/.test(lower)) {
       out.push('Hard length limit: keep each unit to a single line or sentence.');
     }
+    /* drop deadline-like quantities ("15 days- add this rule", "on 15 days") */
+    out = out.filter(function (q) {
+      return !/add this rule|deadline|on \d+ days|within \d+ days/i.test(q);
+    });
     if (/\b(short|brief|briefly|concise|quick)\b/.test(lower) && out.length === 0) {
       out.push('Length: short - aim for the minimum that stays complete.');
     }
@@ -949,7 +956,7 @@
     var formatWords = findAll(lower, FORMAT_WORDS);
     var audienceWord = findFirst(lower, AUDIENCE_WORDS);
     var forWho = '';
-    var m = raw.match(/\bfor (my|our|the|a|an|his|her|their)\s+([a-z][a-z -]{2,28}?)(?=[,.;:!?]|$|\s+(?:that|which|to|because|and|so|in|on|with)\b)/i);
+    var m = raw.match(/\bfor (my|our|the|his|her|their)\s+(?!better|worse|best|worst|good|great|new|old|clear|simple|quick|fast|slow|easy|hard|difficult|basic|advanced|professional|personal|business|company)([a-z][a-z -]{2,28}?)(?=[,.;:!?]|$|\s+(?:that|which|to|because|and|so|in|on|with)\b)/i);
     if (m) forWho = (m[1] + ' ' + m[2].trim()).toLowerCase();
 
     var quotes = grab(raw, ['["\u201c]([^"\u201d]{3,200})["\u201d]']);
@@ -1072,12 +1079,123 @@
     return 'no strong signal - general template used';
   }
 
+  /* Turn rough, conversational input into a clear objective statement.
+     The verbatim input still lives in the 'original' section; this is what
+     the model is actually asked to achieve. */
+  function objectiveTask(text) {
+    var sents = sentenceList(text);
+    var out = [], s, t;
+    for (var i = 0; i < sents.length; i++) {
+      s = String(sents[i] || '').trim();
+      if (!s) continue;
+      t = s.replace(FILLER_HEAD, '').replace(FILLER_TAIL, '');
+      t = t.replace(/^\((.*)\)$/, '$1');
+      t = t.replace(/^(make sure)\s+(.+)$/i, 'Ensure $2');
+      t = t.replace(/^(please|pls|kindly)\s+/i, '');
+      t = t.replace(/^(i want you to|i need you to|i want to|i need to|can you|could you|would you|help me to|help me)\s+/i, '');
+      t = t.replace(/^(and|so|but|or|then)\s+/i, '');
+      t = trimDot(t);
+      t = cap(t);
+      if (!/[.?!]$/.test(t)) t += '.';
+      if (t.length < 3) continue;
+      if (out.indexOf(t) === -1) out.push(t);
+    }
+    if (out.length === 0) {
+      t = cap(trimDot(text));
+      if (t.length >= 3) out.push(t);
+    }
+    var joined = out.join(' ');
+    if (joined.length > 0 && !/[.?!]$/.test(joined)) joined += '.';
+    return joined;
+  }
+
+  /* ----------------------------------------------------------- objectives */
+  /* Four ways to write the same objective - broader and targeted - so the
+     user can see how the same rough input becomes different, better prompts.
+     Each variant includes what changed and why, so the pattern is learnable.
+   */
+  function objectiveVariants(rawText, analysis, task) {
+    var variants = [];
+    var lower = String(rawText || '').toLowerCase();
+    var audience = analysis.audience || 'your reader';
+    var format = analysis.outputFormat || 'a clear answer';
+    var bar = 'It should be specific enough that a reader can act without asking follow-up questions.';
+
+    /* Core action = first sentence of the cleaned task (imperative verb + object) */
+    var firstSentence = String(task || '').split(/[.?!]/)[0].trim();
+    var coreVerb = firstSentence.replace(/^(ensure|build|create|write|make|polish|fix|review|summarise|translate|explain|decide|plan|deliver|draft|review|audit|check|evaluate|assess|condense|localize|localise)\s+/i, '').trim();
+    if (!coreVerb) coreVerb = firstSentence;
+
+    /* 1. Broad - wider scope, context, audience, quality bar all stated */
+    variants.push({
+      id: 'broad',
+      label: 'Broad',
+      sub: 'Wider scope - context, audience and quality bar all stated',
+      task: firstSentence + '. Write for ' + audience + '. ' + bar,
+      barToClear: bar,
+      rationale: 'A broad objective names the container (who, what, quality bar) so the model does not have to guess. Best when the brief is vague but the stakes are high.',
+      changes: [
+        'Added the audience so tone and detail level have a target.',
+        'Added a testable quality bar so "done" is clear.',
+        'Kept all of your original points instead of picking one.'
+      ]
+    });
+
+    /* 2. Targeted - narrow, measurable, single dominant ask */
+    variants.push({
+      id: 'targeted',
+      label: 'Targeted',
+      sub: 'Narrow focus - one dominant ask, measurable outcome',
+      task: 'Deliver ' + format + ': ' + coreVerb.charAt(0).toUpperCase() + coreVerb.slice(1) + '.',
+      barToClear: 'One clear deliverable with pass/fail criteria. No scope creep.',
+      rationale: 'A targeted objective strips everything except the one thing that must be true. Best when you know exactly what output you need and want no padding.',
+      changes: [
+        'Removed conversational filler ("make sure", "please", "can you").',
+        'Named the deliverable format so the shape is fixed.',
+        'Made the single ask the grammatical subject of the sentence.'
+      ]
+    });
+
+    /* 3. Action-oriented - verb first, deliverable clear, imperative */
+    variants.push({
+      id: 'action',
+      label: 'Action-oriented',
+      sub: 'Verb-first - strong imperative, clear deliverable',
+      task: firstSentence.charAt(0).toUpperCase() + firstSentence.slice(1) + '.',
+      barToClear: 'The model starts working immediately. No preamble, no "Sure, here you go."',
+      rationale: 'An action-oriented objective puts the verb first so the model treats the task as a command, not a suggestion. Best for code, data, writing and debugging tasks.',
+      changes: [
+        'Moved the action verb to the front of the sentence.',
+        'Removed hedging ("make sure", "try to", "if possible").',
+        'Stated the deliverable as a command, not a request.'
+      ]
+    });
+
+    /* 4. Audience-first - "For [audience], [verb] [outcome] that [benefit]" */
+    variants.push({
+      id: 'audience',
+      label: 'Audience-first',
+      sub: 'Reader-first - who consumes it, what they need',
+      task: 'For ' + audience + ', ' + firstSentence.charAt(0).toLowerCase() + firstSentence.slice(1) + '.',
+      barToClear: 'The intended reader can use the answer without domain expertise.',
+      rationale: 'An audience-first objective fixes tone, examples and reading level at the top. Best when the same answer must work for different readers (boss vs. client vs. beginner).',
+      changes: [
+        'Named the audience explicitly so register is not guessed.',
+        'Framed the outcome as a benefit to that reader.',
+        'Made the reader the grammatical anchor of the sentence.'
+      ]
+    });
+
+    return variants;
+  }
+
   /* ------------------------------------------------------------- building */
   function buildPrompt(rawText, options) {
     var opts = mergeDefaults(options);
     var analysis = analyze(rawText);
     var intent = analysis.intent;
-    var task = shorten(analysis.cleaned || normalize(rawText) || 'the task described in the brief', 240);
+    var task = shorten(cap(objectiveTask(analysis.cleaned || normalize(rawText) || '') || 'the task described in the brief'), 260);
+    var objectiveVariantsList = objectiveVariants(rawText, analysis, task);
 
     var role = opts.role || intent.role;
     var audience = opts.audience || analysis.audience || 'an informed reader who is not a specialist in this niche';
@@ -1212,6 +1330,7 @@
       sectionOrder: Object.keys(ordered),
       analysis: analysis,
       options: opts,
+      objectiveVariants: objectiveVariantsList,
       confidence: confidenceOf(analysis),
       title: intent.label
     };

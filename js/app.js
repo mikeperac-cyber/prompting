@@ -37,7 +37,8 @@
     apiSave: $('apiSave'), apiTest: $('apiTest'), apiForget: $('apiForget'), apiTestResult: $('apiTestResult'),
     themeBtn: $('themeBtn'), rubricPanel: $('rubricPanel'), rubricLive: $('rubricLive'),
     rubricScoreBadge: $('rubricScoreBadge'), checklistView: $('checklistView'),
-    guideNav: $('guideNav'), guideArticle: $('guideArticle')
+    guideNav: $('guideNav'), guideArticle: $('guideArticle'),
+    objectiveExplorer: $('objectiveExplorer'), objectiveGrid: $('objectiveGrid')
   };
 
   var state = {
@@ -201,6 +202,7 @@
     els.output.hidden = false;
 
     if (!result) return;
+    renderObjectiveVariants(result);
     if (state.view !== 'markdown' && state.lastApiText) {
       /* the API returns prose markdown; JSON / plain-text / messages views are
          rebuilt from the local structure so they stay machine-readable */
@@ -238,6 +240,57 @@
       '<span class="delta-arrow">&rarr;</span>' +
       '<strong class="delta-after">' + after + '</strong>' +
       '<span class="delta-gain">+' + gain + ' clarity</span>';
+  }
+
+  /* ------------------------------------------------- objective variants */
+  function escapeAttr(text) {
+    return String(text || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function renderObjectiveVariants(result) {
+    var variants = result && result.built && result.built.objectiveVariants ? result.built.objectiveVariants : null;
+    if (!els.objectiveExplorer || !els.objectiveGrid || !variants) {
+      if (els.objectiveExplorer) els.objectiveExplorer.hidden = true;
+      return;
+    }
+    els.objectiveExplorer.hidden = false;
+    var html = [];
+    variants.forEach(function (v, i) {
+      var isFirst = i === 0;
+      html.push('<article class="objective-card' + (isFirst ? ' is-loaded' : '') + '" data-variant="' + escapeAttr(v.id) + '">');
+      html.push('<div class="objective-card-head">');
+      html.push('<span class="objective-card-label">' + escapeHtml(v.label) + '</span>');
+      html.push('<p class="objective-card-sub">' + escapeHtml(v.sub) + '</p>');
+      html.push('</div>');
+      html.push('<p class="objective-card-task">' + escapeHtml(v.task) + '</p>');
+      html.push('<p class="objective-card-bar"><b>Bar to clear:</b> ' + escapeHtml(v.barToClear) + '</p>');
+      html.push('<div class="objective-card-changes"><p class="muted tiny">What changed:</p>');
+      v.changes.forEach(function (c) { html.push('<p>' + escapeHtml(c) + '</p>'); });
+      html.push('</div>');
+      html.push('<p class="objective-card-rationale">' + escapeHtml(v.rationale) + '</p>');
+      html.push('</article>');
+    });
+    els.objectiveGrid.innerHTML = html.join('');
+
+    /* one delegated click handler - loading a variant swaps the workbench input */
+    els.objectiveGrid.addEventListener('click', function (event) {
+      var card = event.target.closest ? event.target.closest('[data-variant]') : null;
+      if (!card) return;
+      var id = card.getAttribute('data-variant');
+      var v = variants.find(function (x) { return x.id === id; });
+      if (!v) return;
+      /* Build a prompt using this variant's task as the core objective, then
+         replace the input so the user can compare. */
+      var merged = v.task + ' ' + v.barToClear + ' ' + v.rationale;
+      els.input.value = merged;
+      state.last = null; state.lastApiText = '';
+      runAnalyze();
+      enhance(false);
+      Array.prototype.forEach.call(els.objectiveGrid.querySelectorAll('.objective-card'), function (c) {
+        c.classList.toggle('is-loaded', c.getAttribute('data-variant') === id);
+      });
+      toast('Loaded the <strong>' + v.label + '</strong> objective variant.', 'ok');
+      els.input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   }
 
   /* ------------------------------------------------------------ enhancement */
@@ -330,6 +383,7 @@
     state.last = localResult;
     state.lastApiText = '';
     paintScores(localResult);
+    renderObjectiveVariants(localResult);
     state.view = 'markdown';
     syncTabs();
     showText(localResult.markdown, 'local engine \u00b7 ' + localResult.title.toLowerCase() + ' \u00b7 ' + localResult.markdown.length + ' characters');
