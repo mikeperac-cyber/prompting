@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""
+Prompt Forge - local server.
+
+Two jobs, no dependencies:
+  1. Serve the static page (http://localhost:8765)
+  2. Proxy POST /api/enhance to an OpenAI-compatible chat endpoint so the API
+     key stays in an environment variable instead of the browser.
+
+Usage
+    python server.py                       # http://localhost:8765
+    $env:PROMPT_FORGE_API_KEY="sk-..."; python server.py          (PowerShell)
+    PROMPT_FORGE_API_KEY=sk-... python server.py                   (bash)
+
+Optional environment
+    PROMPT_FORGE_API_KEY   key for the upstream provider (falls back to OPENAI_API_KEY)
+    PROMPT_FORGE_BASE_URL  default https://api.openai.com/v1
+    PROMPT_FORGE_MODEL     default gpt-4o-mini
+    PROMPT_FORGE_PORT      default 8765
+    PROMPT_FORGE_HOST      default 127.0.0.1
+"""
+
+import json
+import mimetypes
+import os
+import posixpath
+import socket
+import sys
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HTML_EXTENSIONS = {".html", ".js", ".css", ".json", ".svg", ".txt", ".map"}
+
+HOST = os.environ.get("PROMPT_FORGE_HOST", "127.0.0.1")
+PORT = int(os.environ.get("PROMPT_FORGE_PORT", "8765"))
+UPSTREAM_BASE = os.environ.get("PROMPT_FORGE_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+DEFAULT_MODEL = os.environ.get("PROMPT_FORGE_MODEL", "gpt-4o-mini")
+REQUEST_TIMEOUT = int(os.environ.get("PROMPT_FORGE_TIMEOUT", "90"))
+
+
+def api_key():
+    return os.environ.get("PROMPT_FORGE_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
+
+
+def port_busy(host, port):
+    """On Windows SO_REUSEADDR lets two servers bind the same port and the OS then
+    splits incoming connections between them, so a successful bind proves nothing.
+    The only safe check is to try connecting to it first."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.4)
+        return probe.connect_ex((host, port)) == 0
+
+
+def guess_type(path):
+    ctype, encoding = mimetypes.guess_type(path)
+    if not ctype:
+        ctype = "application/octet-stream"
+    if os.path.splitext(path)[1] in HTML_EXTENSIONS and not ctype.startswith("text/"):
+        ctype = ctype + "; charset=utf-8"
+    elif ctype.startswith("text/"):
+        ctype = ctype + "; charset=utf-8"
+    return ctype, encoding
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "PromptForge/1.0"
+    protocol_version = "HTTP/1.1"
+
+    # ------------------------------------------------------------- plumbing
+    def log_message(self, fmt, *args):
+        sys.stderr.write("[pf] %s - %s\n" % (self.address_string(), fmt % args))
+
+    def send_json(self, status, payload):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def read_body(self, limit=1_500_000):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            return b""
+        if length > limit:
+            raise ValueError("Request body too large.")
+        return self.rfile.read(length)
+
+    # ------------------------------------------------------------ static
+    def resolve_static(self, url_path):
+        """Map a URL path to a file inside HERE, refusing anything that escapes."""
+        path = unquote(url_path.split("?", 1)[0].split("#", 1)[0])
+        if path in ("", "/"):
+            path = "/index.html"
+        path = posixpath.normpath(path).lstrip("/")
+        target = os.path.realpath(os.path.join(HERE, path.replace("/", os.sep)))
+        root = os.path.realpath(HERE)
+        if target != root and not target.startswith(root + os.sep):
+            return None
+        if os.path.isdir(target):
+            target = os.path.join(target, "index.html")
+        return target if os.path.isfile(target) else None
+
+    def do_GET(self):
+        if self.path.startswith("/api/health"):
+            key = api_key()
+            return self.send_json(200, {
+                "ok": True,
+                "service": "prompt-forge",
+                "keyConfigured": bool(key),
+                "upstream": UPSTREAM_BASE,
+                "defaultModel": DEFAULT_MODEL,
+            })
+
+        target = self.resolve_static(self.path)
+        if not target:
+            return self.send_json(404, {"ok": False, "error": "Not found: %s" % self.path})
+
+        try:
+            with open(target, "rb") as handle:
+                data = handle.read()
+        except OSError as error:
+            return self.send_json(500, {"ok": False, "error": "Could not read file: %s" % error})
+
+        ctype, _encoding = guess_type(target)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    # ------------------------------------------------------------- proxy
+    def do_POST(self):
+        if self.path.split("?", 1)[0] != "/api/enhance":
+            return self.send_json(404, {"ok": False, "error": "Unknown endpoint. Use POST /api/enhance."})
+
+        try:
+            payload = json.loads(self.read_body().decode("utf-8") or "{}")
+            if not isinstance(payload, dict):
+                raise ValueError("Body must be a JSON object.")
+        except (ValueError, UnicodeDecodeError) as error:
+            return self.send_json(400, {"ok": False, "error": "Invalid JSON body: %s" % error})
+
+        user_prompt = str(payload.get("user") or "").strip()
+        if not user_prompt:
+            return self.send_json(400, {"ok": False, "error": "Missing 'user' message."})
+
+        key = api_key()
+        if not key:
+            return self.send_json(503, {
+                "ok": False,
+                "error": ("No API key configured on the server. Set PROMPT_FORGE_API_KEY "
+                          "(or OPENAI_API_KEY) and restart, or pick a different provider "
+                          "such as Ollama in API settings."),
+            })
+
+        model = str(payload.get("model") or DEFAULT_MODEL).strip()
+        body = {
+            "model": model,
+            "messages": [],
+            "temperature": float(payload.get("temperature", 0.4)),
+            "max_tokens": int(payload.get("max_tokens") or 1600),
+        }
+        system_prompt = str(payload.get("system") or "").strip()
+        if system_prompt:
+            body["messages"].append({"role": "system", "content": system_prompt})
+        body["messages"].append({"role": "user", "content": user_prompt})
+
+        request = urllib.request.Request(
+            UPSTREAM_BASE + "/chat/completions",
+            data=json.dumps(body).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + key,
+                "Accept": "application/json",
+            },
+            method="POST",
+        )
+
+        try:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
+                raw = response.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode("utf-8", "replace")[:600]
+            return self.send_json(502, {
+                "ok": False,
+                "error": "Upstream returned HTTP %s: %s" % (error.code, detail or error.reason),
+            })
+        except urllib.error.URLError as error:
+            return self.send_json(502, {"ok": False, "error": "Could not reach %s (%s)" % (UPSTREAM_BASE, error.reason)})
+        except Exception as error:  # noqa: BLE001 - always answer the browser with JSON
+            return self.send_json(500, {"ok": False, "error": "Unexpected proxy failure: %s" % error})
+
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            return self.send_json(502, {"ok": False, "error": "Upstream replied with non-JSON text: %s" % raw[:300]})
+
+        content = ""
+        choices = data.get("choices") or []
+        if choices:
+            message = choices[0].get("message") or {}
+            content = message.get("content")
+            if isinstance(content, list):  # some gateways return content parts
+                content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+            if not content:
+                content = choices[0].get("text") or ""
+        if not content:
+            return self.send_json(502, {"ok": False, "error": "Upstream reply had no text: %s" % raw[:300]})
+
+        return self.send_json(200, {
+            "ok": True,
+            "content": str(content).strip(),
+            "model": data.get("model") or model,
+            "usage": data.get("usage") or {},
+        })
+
+
+def main():
+    if not os.path.isfile(os.path.join(HERE, "index.html")):
+        print("Prompt Forge: index.html is missing next to server.py - run it from the project folder.")
+        return 1
+
+    httpd = None
+    port = PORT
+    last_error = None
+    skipped = []
+    for candidate in [PORT] + [PORT + i for i in range(1, 11)]:
+        if port_busy(HOST, candidate):
+            skipped.append(candidate)
+            last_error = "already serving connections (another program owns it)"
+            continue
+        try:
+            httpd = ThreadingHTTPServer((HOST, candidate), Handler)
+            port = candidate
+            break
+        except OSError as error:
+            skipped.append(candidate)
+            last_error = error
+    if httpd is None:
+        print("Could not find a free port from %d to %d (%s)." % (PORT, PORT + 10, last_error))
+        print("Another program owns them. Free one, or pick your own:")
+        print("  PowerShell:  $env:PROMPT_FORGE_PORT=8899; python server.py")
+        print("  bash:        PROMPT_FORGE_PORT=8899 python server.py")
+        return 1
+
+    key_state = "key loaded" if api_key() else "NO KEY - API mode will fall back to the local engine"
+    print("=" * 66)
+    print("  Prompt Forge")
+    print("  page    : http://%s:%d" % (HOST, port))
+    print("  proxy   : POST /api/enhance -> %s/chat/completions" % UPSTREAM_BASE)
+    print("  model   : %s" % DEFAULT_MODEL)
+    print("  key     : %s" % key_state)
+    if skipped:
+        print("  NOTE    : %s %s busy and already answered by another program, so this server moved to %d."
+              % (", ".join(str(p) for p in skipped), "was" if len(skipped) == 1 else "were", port))
+        print("            Use http://%s:%d - not the old address." % (HOST, port))
+    print("  Ctrl+C to stop")
+    print("=" * 66, flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    finally:
+        httpd.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

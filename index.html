@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Prompt Forge · Turn plain words into structured prompts</title>
+<meta name="description" content="Rewrite short, vague requests into structured, high-signal prompts. Works fully offline, with optional API or local-model refinement." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1220'/%3E%3Cpath d='M9 23V9h6.6a4.4 4.4 0 0 1 0 8.8H12V23z' fill='%237dd3fc'/%3E%3Cpath d='M20.5 9H23.5v14h-3z' fill='%23f59e0b'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body>
+<a class="skip-link" href="#input">Skip to the input box</a>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">PF</span>
+    <span class="brand-text">
+      <strong>Prompt Forge</strong>
+      <small>vague words in &rarr; structured prompt out</small>
+    </span>
+  </div>
+
+  <div class="topbar-controls">
+    <label class="field-inline" for="engineMode">
+      <span>Engine</span>
+      <select id="engineMode">
+        <option value="local">Local engine (offline)</option>
+        <option value="hybrid" selected>Local draft &rarr; API refine</option>
+        <option value="api">API only</option>
+      </select>
+    </label>
+    <span class="server-pill" id="serverPill" title="Status of the optional local proxy server.">
+      <span class="dot" id="serverDot"></span><span id="serverLabel">checking server&hellip;</span>
+    </span>
+    <button type="button" class="btn btn-ghost" id="settingsBtn" aria-haspopup="dialog" aria-controls="settingsSheet">API settings</button>
+  </div>
+</header>
+
+<main class="workspace">
+  <!-- ============ INPUT ============ -->
+  <section class="pane pane-input" aria-labelledby="inputHeading">
+    <div class="pane-head">
+      <h2 id="inputHeading">1 · Your rough words</h2>
+      <div class="pane-head-tools">
+        <button type="button" class="btn btn-tiny" id="randomBtn" title="Load a random example">&#8635; Surprise me</button>
+        <button type="button" class="btn btn-tiny" id="pasteBtn">Paste</button>
+        <button type="button" class="btn btn-tiny" id="clearBtn">Clear</button>
+      </div>
+    </div>
+
+    <textarea id="input" spellcheck="true" rows="7"
+      placeholder="Type anything rough, e.g.&#10;&#10;email my boss i will be late&#10;python script to rename files&#10;should i take the new job offer"></textarea>
+
+    <div class="meterbar">
+      <div class="meter">
+        <div class="meter-labels"><span>Input clarity</span><strong id="scoreInputValue">0</strong></div>
+        <div class="meter-track"><div class="meter-fill" id="scoreInputFill"></div></div>
+      </div>
+      <p class="diagnosis" id="diagnosis" aria-live="polite">Start typing &mdash; the engine detects intent, audience, format and what is missing.</p>
+    </div>
+
+    <div class="cta-row">
+      <button type="button" class="btn btn-primary" id="enhanceBtn">
+        <span class="btn-label">Enhance prompt</span>
+        <span class="kbd-hint">Ctrl+Enter</span>
+      </button>
+      <span class="status" id="status" role="status" aria-live="polite"></span>
+    </div>
+
+    <details class="slots" id="slotPanel">
+      <summary>2 · Optional slots <span class="muted">&mdash; leave blank and the engine fills safe defaults</span></summary>
+      <div class="slot-grid">
+        <label class="slot"><span>Role</span><input id="slotRole" type="text" placeholder="auto-detect" /></label>
+        <label class="slot"><span>Audience</span><input id="slotAudience" type="text" placeholder="auto-detect" /></label>
+        <label class="slot"><span>Tone</span><input id="slotTone" type="text" placeholder="auto-detect" /></label>
+        <label class="slot"><span>Length</span><input id="slotLength" type="text" placeholder="e.g. 120 words, 5 bullets" /></label>
+        <label class="slot slot-wide"><span>Output format</span><input id="slotFormat" type="text" placeholder="e.g. markdown table, JSON, email" /></label>
+        <label class="slot slot-wide"><span>Context you already know</span><textarea id="slotContext" rows="2" placeholder="Facts the model must know: tools, deadlines, constraints, data"></textarea></label>
+        <label class="slot slot-wide"><span>Avoid</span><input id="slotAvoid" type="text" placeholder="e.g. jargon, em dashes, salesy hype" /></label>
+      </div>
+      <div class="toggle-row">
+        <span class="toggle-label">Detail</span>
+        <div class="segmented" role="radiogroup" aria-label="Detail level">
+          <button type="button" class="seg" data-detail="compact" role="radio" aria-checked="false">Compact</button>
+          <button type="button" class="seg is-on" data-detail="standard" role="radio" aria-checked="true">Standard</button>
+          <button type="button" class="seg" data-detail="detailed" role="radio" aria-checked="false">Detailed</button>
+          <button type="button" class="seg" data-detail="expert" role="radio" aria-checked="false">Expert</button>
+        </div>
+        <label class="check"><input type="checkbox" id="tgExamples" checked /> Examples</label>
+        <label class="check"><input type="checkbox" id="tgMethod" checked /> Step-by-step</label>
+        <label class="check"><input type="checkbox" id="tgEdge" checked /> Edge cases</label>
+        <label class="check"><input type="checkbox" id="tgChecklist" checked /> Quality checklist</label>
+        <label class="check"><input type="checkbox" id="tgOriginal" checked /> Keep original text</label>
+        <label class="check"><input type="checkbox" id="tgCritique" /> API self-critique pass</label>
+      </div>
+    </details>
+  </section>
+
+  <!-- ============ OUTPUT ============ -->
+  <section class="pane pane-output" aria-labelledby="outputHeading">
+    <div class="pane-head">
+      <h2 id="outputHeading">3 · Structured prompt</h2>
+      <div class="score-delta" id="scoreDelta" hidden></div>
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="Output format">
+      <button type="button" role="tab" class="tab is-on" data-view="markdown" aria-selected="true">Markdown</button>
+      <button type="button" role="tab" class="tab" data-view="plaintext" aria-selected="false">Plain text</button>
+      <button type="button" role="tab" class="tab" data-view="json" aria-selected="false">JSON</button>
+      <button type="button" role="tab" class="tab" data-view="messages" aria-selected="false">Chat messages</button>
+    </div>
+
+    <pre id="output" class="output" tabindex="0" aria-live="polite"><span class="placeholder">Your enhanced prompt appears here.
+
+Try: <code>email my boss i will be late</code></span></pre>
+
+    <div class="cta-row output-actions">
+      <button type="button" class="btn" id="copyBtn">Copy</button>
+      <button type="button" class="btn" id="downloadBtn">Download</button>
+      <button type="button" class="btn" id="againBtn" title="Re-run the engine on the current input">Re-run</button>
+      <span class="muted tiny" id="metaLine"></span>
+    </div>
+
+    <div class="history">
+      <h3>Recent <button type="button" class="btn btn-tiny" id="clearHistoryBtn">clear</button></h3>
+      <ul id="historyList" class="history-list"><li class="muted tiny">Nothing yet.</li></ul>
+    </div>
+  </section>
+</main>
+
+<!-- ============ EXAMPLE LIBRARY ============ -->
+<section class="library" aria-labelledby="libraryHeading">
+  <div class="library-head">
+    <h2 id="libraryHeading">4 · 25 worked examples</h2>
+    <p class="muted tiny">Each card is a real rough request. Load one to see how the engine restructures it, and why.</p>
+  </div>
+  <div class="library-toolbar">
+    <input id="exampleSearch" type="search" placeholder="Search examples&hellip;" aria-label="Search examples" />
+    <div class="chips" id="categoryChips"></div>
+  </div>
+  <div class="example-grid" id="exampleGrid"></div>
+  <p class="muted tiny" id="exampleCount"></p>
+</section>
+
+<footer class="footer">
+  <span>Local engine runs entirely in your browser &mdash; nothing is sent anywhere unless you switch the engine to an API mode.</span>
+  <span class="muted">Keys: <kbd>Ctrl</kbd>+<kbd>Enter</kbd> enhance &middot; <kbd>Ctrl</kbd>+<kbd>K</kbd> search examples &middot; <kbd>Esc</kbd> close settings</span>
+</footer>
+
+<!-- ============ SETTINGS SHEET ============ -->
+<div class="sheet-backdrop" id="sheetBackdrop" hidden></div>
+<div class="sheet" id="settingsSheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
+  <div class="sheet-head">
+    <h2 id="sheetTitle">API settings</h2>
+    <button type="button" class="btn btn-tiny" id="sheetClose" aria-label="Close settings">Close &times;</button>
+  </div>
+
+  <div class="sheet-body">
+    <label class="field">
+      <span>Provider</span>
+      <select id="apiProvider">
+        <option value="proxy">Local proxy server (key stays on the server)</option>
+        <option value="openai">OpenAI</option>
+        <option value="openrouter">OpenRouter</option>
+        <option value="anthropic">Anthropic</option>
+        <option value="ollama">Ollama on this machine (no key)</option>
+        <option value="custom">Custom OpenAI-compatible endpoint</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>Model</span>
+      <input id="apiModel" type="text" placeholder="gpt-4o-mini" spellcheck="false" />
+    </label>
+    <label class="field">
+      <span>Base URL</span>
+      <input id="apiBaseUrl" type="text" placeholder="https://api.openai.com/v1" spellcheck="false" />
+    </label>
+    <label class="field">
+      <span>API key <small class="muted">stored only in this browser&rsquo;s localStorage</small></span>
+      <input id="apiKey" type="password" placeholder="sk-..." spellcheck="false" autocomplete="off" />
+    </label>
+    <p class="field-note" id="keyNote"></p>
+    <button type="button" class="btn btn-tiny" id="keySwitchBtn" hidden>Let me paste a key instead</button>
+    <div class="field-row">
+      <label class="field">
+        <span>Temperature</span>
+        <input id="apiTemp" type="number" min="0" max="2" step="0.1" value="0.4" />
+      </label>
+      <label class="field">
+        <span>Timeout (s)</span>
+        <input id="apiTimeout" type="number" min="5" max="300" step="5" value="60" />
+      </label>
+    </div>
+    <label class="field">
+      <span>Extra instructions for the rewriter</span>
+      <textarea id="apiStyleNote" rows="3" placeholder="e.g. keep British spelling; never use em dashes; target an 8th-grade reading level"></textarea>
+    </label>
+
+    <div class="cta-row">
+      <button type="button" class="btn btn-primary" id="apiSave">Save settings</button>
+      <button type="button" class="btn" id="apiTest">Test connection</button>
+      <button type="button" class="btn btn-ghost" id="apiForget">Forget key</button>
+    </div>
+    <p class="status" id="apiTestResult" role="status" aria-live="polite"></p>
+
+    <div class="callout">
+      <strong>Recommended setup.</strong> Run <code>python server.py</code> then choose <em>Local proxy server</em> above. The page posts to
+      <code>/api/enhance</code> on your own machine and the key is read from the
+      <code>PROMPT_FORGE_API_KEY</code> environment variable, so it never enters the browser.
+      Direct browser calls also work &mdash; the key is then kept in localStorage on this device only.
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+<noscript>
+  <p class="noscript">This page needs JavaScript: the prompt engine runs locally in your browser.</p>
+</noscript>
+
+<script src="js/enhancer.js"></script>
+<script src="js/examples.js"></script>
+<script src="js/api.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

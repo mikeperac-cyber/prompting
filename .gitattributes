@@ -1,0 +1,16 @@
+# Normalise line endings so the repo does not produce whole-file diffs
+# when a Windows and a POSIX contributor edit the same file.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+
+*.py    text eol=lf
+*.js    text eol=lf
+*.json  text eol=lf
+*.html  text eol=lf
+*.css   text eol=lf
+*.md    text eol=lf
+*.yml   text eol=lf
