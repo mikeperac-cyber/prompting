@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Prompt Forge · Turn plain words into structured prompts</title>
 <meta name="description" content="Rewrite short, vague requests into structured, high-signal prompts. Works fully offline, with optional API or local-model refinement." />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1220'/%3E%3Cpath d='M9 23V9h6.6a4.4 4.4 0 0 1 0 8.8H12V23z' fill='%237dd3fc'/%3E%3Cpath d='M20.5 9H23.5v14h-3z' fill='%23f59e0b'/%3E%3C/svg%3E" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231b1a17'/%3E%3Cpath d='M9 23V9h5.6a4.2 4.2 0 0 1 0 8.4H12V23z' fill='%23f7f5f1'/%3E%3Cpath d='M19.5 9h2.8v14h-2.8z' fill='%234fbfa4'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="assets/styles.css" />
 </head>
 <body>
@@ -33,6 +33,7 @@
       <span class="dot" id="serverDot"></span><span id="serverLabel">checking server&hellip;</span>
     </span>
     <button type="button" class="btn btn-ghost" id="settingsBtn" aria-haspopup="dialog" aria-controls="settingsSheet">API settings</button>
+    <button type="button" class="icon-btn" id="themeBtn" title="Switch between light and dark" aria-label="Switch colour theme" aria-pressed="false">&#9681;</button>
   </div>
 </header>
 
@@ -40,7 +41,7 @@
   <!-- ============ INPUT ============ -->
   <section class="pane pane-input" aria-labelledby="inputHeading">
     <div class="pane-head">
-      <h2 id="inputHeading">1 · Your rough words</h2>
+      <h2 id="inputHeading"><span class="step">1</span> Your rough words</h2>
       <div class="pane-head-tools">
         <button type="button" class="btn btn-tiny" id="randomBtn" title="Load a random example">&#8635; Surprise me</button>
         <button type="button" class="btn btn-tiny" id="pasteBtn">Paste</button>
@@ -59,6 +60,11 @@
       <p class="diagnosis" id="diagnosis" aria-live="polite">Start typing &mdash; the engine detects intent, audience, format and what is missing.</p>
     </div>
 
+    <details class="slots" id="rubricPanel">
+      <summary>Live checklist <span class="muted">&mdash; 14 criteria this prompt is graded on</span> <span class="label" id="rubricScoreBadge"></span></summary>
+      <div class="rubric" id="rubricLive"></div>
+    </details>
+
     <div class="cta-row">
       <button type="button" class="btn btn-primary" id="enhanceBtn">
         <span class="btn-label">Enhance prompt</span>
@@ -68,7 +74,7 @@
     </div>
 
     <details class="slots" id="slotPanel">
-      <summary>2 · Optional slots <span class="muted">&mdash; leave blank and the engine fills safe defaults</span></summary>
+      <summary><span class="step">2</span> Optional slots <span class="muted">&mdash; leave blank and the engine fills safe defaults</span></summary>
       <div class="slot-grid">
         <label class="slot"><span>Role</span><input id="slotRole" type="text" placeholder="auto-detect" /></label>
         <label class="slot"><span>Audience</span><input id="slotAudience" type="text" placeholder="auto-detect" /></label>
@@ -99,7 +105,7 @@
   <!-- ============ OUTPUT ============ -->
   <section class="pane pane-output" aria-labelledby="outputHeading">
     <div class="pane-head">
-      <h2 id="outputHeading">3 · Structured prompt</h2>
+      <h2 id="outputHeading"><span class="step">3</span> Structured prompt</h2>
       <div class="score-delta" id="scoreDelta" hidden></div>
     </div>
 
@@ -108,11 +114,14 @@
       <button type="button" role="tab" class="tab" data-view="plaintext" aria-selected="false">Plain text</button>
       <button type="button" role="tab" class="tab" data-view="json" aria-selected="false">JSON</button>
       <button type="button" role="tab" class="tab" data-view="messages" aria-selected="false">Chat messages</button>
+      <button type="button" role="tab" class="tab" data-view="checklist" aria-selected="false">Checklist</button>
     </div>
 
     <pre id="output" class="output" tabindex="0" aria-live="polite"><span class="placeholder">Your enhanced prompt appears here.
 
 Try: <code>email my boss i will be late</code></span></pre>
+
+    <div class="rubric" id="checklistView" hidden></div>
 
     <div class="cta-row output-actions">
       <button type="button" class="btn" id="copyBtn">Copy</button>
@@ -128,10 +137,22 @@ Try: <code>email my boss i will be late</code></span></pre>
   </section>
 </main>
 
+<!-- ============ CRAFT GUIDE ============ -->
+<section class="guide" aria-labelledby="guideHeading">
+  <div class="section-head">
+    <h2 id="guideHeading">How to write prompts that hold up</h2>
+    <p>Eight rules that apply to every prompt, then eighteen playbooks for specific purposes. Each playbook is a different set of decisions, not the same template with new nouns. Every template is copy-paste ready: <code>{{double braces}}</code> mark the facts only you know.</p>
+  </div>
+  <div class="guide-layout">
+    <nav class="guide-nav" id="guideNav" aria-label="Playbook sections"></nav>
+    <div class="article" id="guideArticle"></div>
+  </div>
+</section>
+
 <!-- ============ EXAMPLE LIBRARY ============ -->
 <section class="library" aria-labelledby="libraryHeading">
-  <div class="library-head">
-    <h2 id="libraryHeading">4 · 25 worked examples</h2>
+  <div class="section-head">
+    <h2 id="libraryHeading">25 worked examples</h2>
     <p class="muted tiny">Each card is a real rough request. Load one to see how the engine restructures it, and why.</p>
   </div>
   <div class="library-toolbar">
@@ -220,6 +241,8 @@ Try: <code>email my boss i will be late</code></span></pre>
 
 <script src="js/enhancer.js"></script>
 <script src="js/examples.js"></script>
+<script src="js/guide.js"></script>
+<script src="js/checklist.js"></script>
 <script src="js/api.js"></script>
 <script src="js/app.js"></script>
 </body>

@@ -9,6 +9,8 @@
   var PF = window.PromptForge;
   var PFAPI = window.PromptForgeAPI;
   var EXAMPLES = window.PromptExamples || [];
+  var GUIDE = window.PromptGuide || null;
+  var RUBRIC = window.PromptChecklist || null;
 
   var LS_SETTINGS = 'promptforge.settings.v1';
   var LS_HISTORY = 'promptforge.history.v1';
@@ -32,7 +34,10 @@
     apiProvider: $('apiProvider'), apiModel: $('apiModel'), apiBaseUrl: $('apiBaseUrl'), apiKey: $('apiKey'),
     keyNote: $('keyNote'), keySwitchBtn: $('keySwitchBtn'),
     apiTemp: $('apiTemp'), apiTimeout: $('apiTimeout'), apiStyleNote: $('apiStyleNote'),
-    apiSave: $('apiSave'), apiTest: $('apiTest'), apiForget: $('apiForget'), apiTestResult: $('apiTestResult')
+    apiSave: $('apiSave'), apiTest: $('apiTest'), apiForget: $('apiForget'), apiTestResult: $('apiTestResult'),
+    themeBtn: $('themeBtn'), rubricPanel: $('rubricPanel'), rubricLive: $('rubricLive'),
+    rubricScoreBadge: $('rubricScoreBadge'), checklistView: $('checklistView'),
+    guideNav: $('guideNav'), guideArticle: $('guideArticle')
   };
 
   var state = {
@@ -138,8 +143,10 @@
     if (!text.trim()) {
       setMeter(0);
       els.diagnosis.innerHTML = 'Start typing &mdash; the engine detects intent, audience, format and what is missing.';
+      renderLiveChecklist('');
       return;
     }
+    renderLiveChecklist(text);
     var analysis = PF.analyze(text);
     var scored = PF.score(text);
     setMeter(scored.value);
@@ -182,6 +189,17 @@
   }
   function paintResult() {
     var result = state.last;
+
+    /* The checklist view is not a rendering of the prompt, it is a second
+       opinion about it, so it grades the generated prompt with the same
+       rubric that grades the rough input. */
+    if (state.view === 'checklist') {
+      paintChecklist(result ? (result.markdown + ' ' + result.json) : els.input.value, !!result);
+      return;
+    }
+    if (els.checklistView) els.checklistView.hidden = true;
+    els.output.hidden = false;
+
     if (!result) return;
     if (state.view !== 'markdown' && state.lastApiText) {
       /* the API returns prose markdown; JSON / plain-text / messages views are
@@ -190,6 +208,27 @@
       return;
     }
     showText(viewFor(result, state.view));
+  }
+  function paintChecklist(text, gradedOutput) {
+    els.output.hidden = true;
+    if (!els.checklistView) return;
+    els.checklistView.hidden = false;
+    if (!RUBRIC) {
+      els.checklistView.innerHTML = '<p class="muted tiny">Checklist engine unavailable.</p>';
+      return;
+    }
+    if (!String(text || '').trim()) {
+      els.checklistView.innerHTML = '<p class="muted tiny">Nothing to grade yet. Type a prompt or run the engine.</p>';
+      state.lastText = '';
+      els.metaLine.textContent = '';
+      return;
+    }
+    var report = RUBRIC.evaluate(text);
+    els.checklistView.innerHTML = rubricMarkup(report, { expandFails: true });
+    state.lastText = rubricToText(report, gradedOutput ? 'generated prompt' : 'your input');
+    els.metaLine.textContent = gradedOutput
+      ? 'graded from the generated prompt \u00b7 Copy saves the plain-text scorecard'
+      : 'graded from your input, because no prompt has been generated yet';
   }
   function paintScores(result) {
     var before = result.scoreBefore.value, after = result.scoreAfter.value;
@@ -711,6 +750,7 @@
       els.output.innerHTML = '<span class="placeholder">Your enhanced prompt appears here.</span>';
       els.metaLine.textContent = '';
       els.scoreDelta.hidden = true;
+      if (els.checklistView && !els.checklistView.hidden) paintChecklist('', false);
       runAnalyze();
       els.input.focus();
     });
@@ -727,8 +767,9 @@
     });
     els.downloadBtn.addEventListener('click', function () {
       if (!state.lastText) { toast('Nothing to download yet.', 'warn'); return; }
-      var extension = state.view === 'json' ? '.json' : state.view === 'messages' ? '.json' : state.view === 'plaintext' ? '.txt' : '.md';
-      var name = 'prompt-' + slug((state.last && state.last.title) || 'brief') + extension;
+      var extension = state.view === 'json' ? '.json' : state.view === 'messages' ? '.json' : (state.view === 'plaintext' || state.view === 'checklist') ? '.txt' : '.md';
+      var prefix = state.view === 'checklist' ? 'checklist' : 'prompt';
+      var name = prefix + '-' + slug((state.last && state.last.title) || 'brief') + extension;
       var ok = downloadText(state.lastText, name);
       toast(ok ? 'Saved ' + name : 'Download blocked by the browser.', ok ? 'ok' : 'warn');
     });
@@ -787,13 +828,274 @@
         els.apiTest.disabled = false;
       }
     });
+
+    /* ---------------------------------------------------------- theme + guide */
+    if (els.themeBtn) els.themeBtn.addEventListener('click', toggleTheme);
+
+    if (els.rubricPanel) {
+      els.rubricPanel.addEventListener('toggle', function () {
+        renderLiveChecklist(els.input.value);
+      });
+    }
+
+    /* one delegated listener: the guide is re-rendered on every navigation,
+       so binding per-button would leak a handler each time */
+    if (els.guideArticle) {
+      els.guideArticle.addEventListener('click', async function (event) {
+        var copyBtn = event.target.closest ? event.target.closest('[data-copy]') : null;
+        if (copyBtn) {
+          var pb = findPlaybook(copyBtn.getAttribute('data-copy'));
+          if (!pb) return;
+          var ok = await copyText(pb.template);
+          toast(ok ? 'Template copied. Replace the {{placeholders}}.' : 'Copy blocked - select the text and press Ctrl+C.', ok ? 'ok' : 'warn');
+          return;
+        }
+        var tryBtn = event.target.closest ? event.target.closest('[data-try]') : null;
+        if (tryBtn) {
+          var target = findPlaybook(tryBtn.getAttribute('data-try'));
+          if (!target) return;
+          els.input.value = target.rewrite.before;
+          state.last = null; state.lastApiText = '';
+          runAnalyze();
+          enhance(false);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          toast('Loaded. Compare the result with the after version in the guide.', 'ok');
+        }
+      });
+    }
+
+    /* No prefers-color-scheme listener on purpose: the theme is whatever the
+       user last chose, and light otherwise. Silently switching a reading
+       surface out from under someone is worse than not anticipating them. */
+  }
+
+  /* ========================================================== colour theme */
+  var LS_THEME = 'promptforge.theme.v1';
+  function preferredTheme() {
+    /* Light is the default on a first visit. The OS preference is deliberately
+       NOT followed here: this is a reading-and-writing surface and the light
+       scheme is the designed one. An explicit choice still wins. */
+    var stored = storageGet(LS_THEME, '');
+    return stored === 'dark' ? 'dark' : 'light';
+  }
+  function applyTheme(theme) {
+    var value = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', value);
+    if (els.themeBtn) {
+      els.themeBtn.setAttribute('aria-pressed', value === 'dark' ? 'true' : 'false');
+      els.themeBtn.title = value === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme';
+      els.themeBtn.textContent = value === 'dark' ? '\u2600' : '\u263E';
+    }
+    return value;
+  }
+  function toggleTheme() {
+    var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    storageSet(LS_THEME, next);
+  }
+
+  /* ==================================================== checklist rendering */
+  var MARK = { pass: '\u2713', partial: '\u00B1', fail: '\u2715' };
+
+  function rubricMarkup(report, options) {
+    var opts = options || {};
+    var html = [];
+    var scoreClass = report.value >= 90 ? 'pass' : report.value >= 60 ? 'partial' : 'fail';
+
+    html.push('<div class="rubric-head">');
+    html.push('<div class="rubric-score ' + scoreClass + '"><b>' + report.value + '</b><span>/ 100</span></div>');
+    html.push('<div class="rubric-verdict"><h3>' + escapeHtml(report.grade.label) + '</h3><p>' + escapeHtml(report.grade.note) + '</p>');
+    html.push('<p class="muted tiny">' + report.counts.pass + ' passed &middot; ' + report.counts.partial + ' partial &middot; ' + report.counts.fail + ' missing &middot; ' + report.words + ' words</p>');
+    html.push('</div></div>');
+
+    html.push('<dl class="clusters">');
+    report.clusters.forEach(function (c) {
+      html.push('<div class="cluster"><dt>' + escapeHtml(c.label) + '</dt><dd>' + c.points + ' / ' + c.max + '</dd>');
+      html.push('<div class="cluster-bar" role="img" aria-label="' + escapeHtml(c.label + ' ' + c.pct + ' percent') + '"><i style="width:' + c.pct + '%"></i></div></div>');
+    });
+    html.push('</dl>');
+
+    if (report.topFixes.length) {
+      html.push('<div><p class="label">Do these first</p><ol class="fixlist">');
+      report.topFixes.forEach(function (f) {
+        html.push('<li><b>' + escapeHtml(f.label) + '</b>' + escapeHtml(f.fix) + ' <span class="muted">(' + f.recoverable + ' points)</span></li>');
+      });
+      html.push('</ol></div>');
+    }
+
+    var penalty = report.penalties.vague.points + report.penalties.dangling.points;
+    if (penalty > 0) {
+      var notes = [];
+      if (report.penalties.vague.hits.length) notes.push('vague words: ' + report.penalties.vague.hits.join(', '));
+      if (report.penalties.dangling.hits.length) notes.push('dangling references: ' + report.penalties.dangling.hits.join('; '));
+      html.push('<p class="penalty-note">Deducted ' + penalty + ' points - ' + escapeHtml(notes.join(' \u00b7 ')) + '</p>');
+    }
+
+    if (opts.showItems !== false) {
+      html.push('<ul class="rubric-list">');
+      report.items.forEach(function (item) {
+        html.push('<li class="rubric-item ' + item.status + '">');
+        html.push('<details' + (item.status === 'fail' && opts.expandFails ? ' open' : '') + '>');
+        html.push('<summary><span class="rubric-mark" aria-hidden="true">' + MARK[item.status] + '</span>');
+        html.push('<span class="rubric-name">' + escapeHtml(item.label) + '</span>');
+        html.push('<span class="rubric-pts">' + item.points + ' / ' + item.max + '</span></summary>');
+        html.push('<div class="rubric-body">');
+        html.push('<p class="rubric-evi">' + escapeHtml(item.evidence) + '</p>');
+        html.push('<p>' + escapeHtml(item.why) + '</p>');
+        if (item.status !== 'pass') {
+          html.push('<p class="rubric-fix"><b>Fix</b>' + escapeHtml(item.fix) + '</p>');
+        }
+        html.push('</div></details></li>');
+      });
+      html.push('</ul>');
+    }
+    return html.join('');
+  }
+
+  /* Plain-text scorecard so the checklist can be copied or filed alongside
+     the prompt, rather than being a screen-only decoration. */
+  function rubricToText(report, title) {
+    var out = [];
+    out.push('PROMPT CHECKLIST' + (title ? ' - ' + title : ''));
+    out.push(report.value + '/100  ' + report.grade.label + '  (' + report.grade.note + ')');
+    out.push('');
+    if (report.topFixes.length) {
+      out.push('DO THESE FIRST');
+      report.topFixes.forEach(function (f, i) {
+        out.push((i + 1) + '. ' + f.label + ' (+' + f.recoverable + ') - ' + f.fix);
+      });
+      out.push('');
+    }
+    out.push('CLUSTERS');
+    report.clusters.forEach(function (c) { out.push('  ' + pad(c.label, 12) + c.points + '/' + c.max); });
+    out.push('');
+    out.push('CRITERIA');
+    report.items.forEach(function (item) {
+      out.push('  [' + (item.status === 'pass' ? 'x' : item.status === 'partial' ? '~' : ' ') + '] '
+        + pad(item.label, 26) + pad(String(item.points) + '/' + item.max, 7) + item.evidence);
+    });
+    var penalty = report.penalties.vague.points + report.penalties.dangling.points;
+    if (penalty) {
+      out.push('');
+      out.push('PENALTIES: ' + penalty + ' (' + report.penalties.vague.hits.concat(report.penalties.dangling.hits).join('; ') + ')');
+    }
+    return out.join('\n');
+  }
+  function pad(text, width) {
+    var s = String(text);
+    while (s.length < width) s += ' ';
+    return s;
+  }
+
+  function renderLiveChecklist(text) {
+    if (!RUBRIC || !els.rubricLive) return;
+    var trimmed = String(text || '').trim();
+    if (!trimmed) {
+      els.rubricLive.innerHTML = '<p class="muted tiny">Type something and the rubric grades it here against all 14 criteria.</p>';
+      if (els.rubricScoreBadge) els.rubricScoreBadge.textContent = '';
+      return;
+    }
+    var report = RUBRIC.evaluate(trimmed);
+    if (els.rubricScoreBadge) els.rubricScoreBadge.textContent = report.value + '/100 ' + report.grade.label.toLowerCase();
+    els.rubricLive.innerHTML = rubricMarkup(report, { showItems: els.rubricPanel && els.rubricPanel.open });
+  }
+
+  /* ========================================================= guide rendering */
+  function findPlaybook(id) {
+    var found = null;
+    if (GUIDE) GUIDE.playbooks.forEach(function (p) { if (p.id === id) found = p; });
+    return found;
+  }
+  function codeBlock(text, copyId) {
+    var html = '<div class="codeblock">';
+    if (copyId) html += '<button type="button" class="btn btn-tiny copy-inline" data-copy="' + escapeHtml(copyId) + '">Copy template</button>';
+    html += '<pre>' + escapeHtml(text) + '</pre></div>';
+    return html;
+  }
+  function renderGuide() {
+    if (!GUIDE || !els.guideNav || !els.guideArticle) return;
+    var nav = els.guideNav;
+    nav.innerHTML = '';
+    var entries = [{ id: 'principles', name: 'The eight rules' }].concat(GUIDE.playbooks);
+    entries.forEach(function (entry) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'gnav';
+      button.textContent = entry.name;
+      button.setAttribute('data-guide', entry.id);
+      button.addEventListener('click', function () { showGuideSection(entry.id); });
+      nav.appendChild(button);
+    });
+    showGuideSection('principles');
+  }
+  function showGuideSection(id) {
+    if (!GUIDE || !els.guideArticle) return;
+    state.guideSection = id;
+    Array.prototype.forEach.call(els.guideNav.querySelectorAll('.gnav'), function (button) {
+      button.classList.toggle('is-on', button.getAttribute('data-guide') === id);
+    });
+
+    var html = [];
+    if (id === 'principles') {
+      html.push('<section><h2>The eight rules</h2>');
+      html.push('<p class="lede">These apply to every prompt in every tool. The playbooks below are these rules applied to a specific job, where the useful details differ.</p>');
+      html.push('<div class="principles">');
+      GUIDE.principles.forEach(function (p) {
+        html.push('<article class="principle"><h3>' + escapeHtml(p.title) + '</h3>');
+        html.push('<p class="rule">' + escapeHtml(p.rule) + '</p>');
+        html.push('<p class="why">' + escapeHtml(p.why) + '</p>');
+        html.push('<div class="ba"><div class="ba-bad"><b>Weak</b><p>' + escapeHtml(p.bad) + '</p></div>');
+        html.push('<div class="ba-good"><b>Strong</b><p>' + escapeHtml(p.good) + '</p></div></div></article>');
+      });
+      html.push('</div></section>');
+    } else {
+      var pb = findPlaybook(id);
+      if (!pb) return;
+      html.push('<section class="pb"><header class="pb-head"><h2>' + escapeHtml(pb.name) + '</h2>');
+      html.push('<p class="pb-tagline">' + escapeHtml(pb.tagline) + '</p>');
+      html.push('<p class="muted tiny">' + escapeHtml(pb.when) + '</p></header>');
+      html.push('<p class="callout"><b>The shift that matters</b>' + escapeHtml(pb.shift) + '</p>');
+
+      html.push('<div class="pb-block"><h3>Anatomy, in order</h3><ol class="anatomy">');
+      pb.anatomy.forEach(function (a) {
+        html.push('<li><b>' + escapeHtml(a.section) + '</b><span>' + escapeHtml(a.purpose) + '</span></li>');
+      });
+      html.push('</ol></div>');
+
+      html.push('<div class="pb-block"><h3>Template</h3>');
+      html.push('<p class="muted tiny">Replace every <code>{{placeholder}}</code> with a real value or delete the line. Delete anything that does not apply - a template copied blindly is just a longer vague prompt.</p>');
+      html.push(codeBlock(pb.template, pb.id));
+      html.push('</div>');
+
+      html.push('<div class="pb-block"><h3>Before and after</h3><div class="rewrite"><div class="ba">');
+      html.push('<div class="ba-bad"><b>Rough</b><p>' + escapeHtml(pb.rewrite.before) + '</p></div>');
+      html.push('<div class="ba-good"><b>Structured</b><p>' + escapeHtml(pb.rewrite.after) + '</p></div>');
+      html.push('</div><p class="why-note"><b>Why it works.</b> ' + escapeHtml(pb.rewrite.note) + '</p>');
+      html.push('<button type="button" class="btn btn-tiny" data-try="' + escapeHtml(pb.id) + '">Load the rough version into the workbench</button>');
+      html.push('</div></div>');
+
+      html.push('<div class="pb-block"><h3>What goes wrong</h3><div class="fails">');
+      pb.failureModes.forEach(function (f) {
+        html.push('<div class="fail-card"><b>' + escapeHtml(f.name) + '</b>');
+        html.push('<p class="sym">' + escapeHtml(f.symptom) + '</p>');
+        html.push('<p class="fix"><b>Prevent it:</b> ' + escapeHtml(f.fix) + '</p></div>');
+      });
+      html.push('</div></div>');
+
+      html.push('<div class="pb-block"><h3>Check before you send</h3><ul class="ticklist">');
+      pb.checklist.forEach(function (c) { html.push('<li>' + escapeHtml(c) + '</li>'); });
+      html.push('</ul></div></section>');
+    }
+    els.guideArticle.innerHTML = html.join('');
   }
 
   /* -------------------------------------------------------------------- init */
   function init() {
     var settings = readSettings();
     if (settings.engine) { state.engine = settings.engine; els.engineMode.value = settings.engine; }
+    applyTheme(preferredTheme());
     bindEvents();
+    renderGuide();
     renderChips();
     renderExamples();
     renderHistory();

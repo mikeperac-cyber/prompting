@@ -130,11 +130,40 @@ Direct-from-browser mode also works; the key is stored in that browser's
 
 ## The 25 examples
 
-Section 4 of the page holds 25 worked examples across Email, Code, Writing,
-Learning, Decisions, Planning, Marketing, Data, Career, Productivity and Image.
-Each card shows the raw request and *why* the rewrite is better, so the pattern
-is learnable rather than magical. Load one with one click; filter by category or
-search with `Ctrl+K`.
+The library at the bottom of the page holds 25 worked examples across 11
+categories. Each card shows the raw request and *why* the rewrite is better, so
+the pattern is learnable rather than magical. Load one with one click; filter by
+category chip, or search with `Ctrl+K`. `test/enhancer.test.js` asserts all 25
+are present, unique, correctly classified, and that each one scores >= 80 after
+enhancement.
+
+| # | Category | Example |
+| --- | --- | --- |
+| 1 | Email | Telling your boss you will be late |
+| 2 | Email | Chasing a client who went quiet |
+| 3 | Code | A file-renaming script |
+| 4 | Code | Chasing a re-render bug |
+| 5 | Code | Reviewing a slow query |
+| 6 | Writing | Making a message sound professional |
+| 7 | Writing | Cutting a paragraph in half |
+| 8 | Writing | Grammar cleanup without a rewrite |
+| 9 | Learning | Summarising a long report |
+| 10 | Learning | Explaining a hard topic |
+| 11 | Learning | Translating for a real reader |
+| 12 | Decisions | Choosing between two frameworks |
+| 13 | Decisions | Deciding on a job offer |
+| 14 | Decisions | Is this purchase worth it |
+| 15 | Planning | Exam study plan |
+| 16 | Planning | Launch roadmap |
+| 17 | Planning | A weekend trip itinerary |
+| 18 | Marketing | Instagram caption for a bakery |
+| 19 | Marketing | Landing page copy |
+| 20 | Marketing | A blog post that ranks and reads |
+| 21 | Data | Cleaning a messy address list |
+| 22 | Data | A retention query |
+| 23 | Career | Stronger resume bullets |
+| 24 | Productivity | Meeting notes into minutes |
+| 25 | Image | An image prompt with direction |
 
 ## How the local engine works
 
@@ -162,35 +191,128 @@ messages** (system + user pair as JSON).
 
 ```
 index.html              page structure
-assets/styles.css       dark workbench UI, responsive, no framework
+assets/styles.css       light-first design tokens + dark theme, no framework
 js/enhancer.js          local engine: intents, domains, slots, scoring, render
+js/checklist.js         14-criterion rubric that grades any text 0-100
+js/guide.js             8 rules + 18 playbooks of prompt-writing instruction
 js/examples.js          the 25 worked examples
 js/api.js               provider layer (proxy / OpenAI / OpenRouter / Anthropic / Ollama / custom)
 js/app.js               UI controller
 server.py               static server + /api/enhance proxy (stdlib only)
 server.js               the same server for Node users
 test/enhancer.test.js   71 engine + provider assertions
+test/checklist.test.js  24 assertions on the rubric
+test/guide.test.js      15 assertions on the guide content
+test/dom.test.js        18 assertions on markup/JS/CSS contract + WCAG contrast
 test/smoke_server.py    29 HTTP assertions, runs against either server
 test/mock_upstream.py   fake OpenAI-shaped endpoint for offline integration testing
 ```
+
+## The craft guide
+
+Scroll past the workbench. It is instruction, not decoration: eight rules that
+apply to every prompt, then 18 playbooks for specific jobs.
+
+The rules: trade adjectives for measurements · describe the container before the
+content · give the facts that change the answer · one worked example beats a
+paragraph of description · name the failure you are afraid of · license the
+model to admit a gap · make it check its own work · split the work, keep the
+thread.
+
+The playbooks: writing code or a script · debugging broken code · reviewing code
+you did not write · email or message drafting · rewriting or polishing text ·
+summarising or condensing · research and sourcing · structured extraction ·
+making a decision · brainstorming ideas · explaining or teaching · translation
+or localisation · data, spreadsheets or SQL · planning or roadmapping ·
+marketing or social copy · career documents · image-generation prompts ·
+multi-step agent or automation.
+
+Each is a genuinely different set of decisions rather than one template with the
+nouns swapped: what to supply, what the output must contain, and what failure
+looks like. Every playbook has the same shape - why this case is different, the
+anatomy of the prompt in order, a copy-paste template, a before/after with an
+explanation of why it works, three or four named failure modes with the symptom
+and the fix, and a pre-flight list.
+
+Templates use `{{double braces}}` for facts only you know. Delete lines that do
+not apply; a template copied blindly is just a longer vague prompt. Every
+playbook has a "load the rough version into the workbench" button so you can
+watch the engine rebuild it, and a "Copy template" button on its template.
+
+## Theme
+
+Light is the default - this is a reading and writing surface. The moon/sun
+button in the header switches to a dark scheme and remembers the choice. There
+is deliberately no `prefers-color-scheme` listener: silently switching a
+writing surface out from under you is worse than not anticipating it.
+
+Both themes are driven by one token block in `assets/styles.css` and every
+foreground/background pair is checked against its WCAG threshold by
+`test/dom.test.js` - body text clears 15:1 in both, muted meta text clears
+4.5:1 on every surface including the tinted status chips.
+
+## The checklist
+
+The rubric in `js/checklist.js` grades any prompt on 14 weighted criteria in
+four clusters that always sum to 100:
+
+| Cluster | Points | Criteria |
+| --- | --- | --- |
+| **Objective** | 30 | one clear action (12) · one dominant ask (8) · success is defined (10) |
+| **Grounding** | 30 | background supplied (10) · source material present (8) · audience named (5) · gaps handled explicitly (7) |
+| **Format** | 24 | output shape pinned (10) · length bounded (6) · voice specified (4) · example provided (4) |
+| **Reliability** | 16 | limits and exclusions (6) · self-check requested (6) · work decomposed (4) |
+
+Each criterion returns `pass`, `partial` or `fail` with the evidence that
+decided it, why it matters, and a fix wording you can paste. Two penalties
+apply on top of the subtotal: vague filler ("make it pop", "just", "stuff") and
+dangling references ("make it more professional" - more than what?). The score
+is clamped to 0-100, and the weighting is deliberate: a prompt that names the
+action and the definition of done is worth more than one that specifies the
+font.
+
+It runs in three places: live under the input box as you type, as the
+**Checklist** tab that grades the prompt the engine generated, and inside the
+enhanced output as an acceptance list. Copy or download from the Checklist tab
+to get a plain-text scorecard you can file with the work. Grading is
+deterministic - it is a rubric, not a second opinion from a model. Because the
+same yardstick grades both your rough input and the finished prompt, the
+`10 → 97` delta the workbench shows is measured, not decorative.
+
+One honest limitation: the rubric is intent-blind. An email prompt loses points
+for having no source material even when none is needed, so treat cluster
+scores as a conversation about what you could add rather than a verdict on
+whether the prompt is finished. The engine's own generated prompts deliberately
+answer every criterion, which is why they land near 97 rather than 100 - the
+residual gap is the penalties and the criteria no generic scaffold can satisfy
+for you.
 
 ## Tests
 
 ```powershell
 node test/enhancer.test.js            # engine + providers: 71 assertions
+node test/checklist.test.js           # rubric:             24 assertions
+node test/guide.test.js               # guide content:      15 assertions
+node test/dom.test.js                 # markup/CSS contract: 18 assertions
 python test/smoke_server.py python    # server.py:  29 assertions
 python test/smoke_server.py node      # server.js:  29 assertions
 ```
 
-The engine tests cover intent classification, slot overrides, section
-structure, all four output views, determinism, regex-hostile input, unicode,
-92 KB inputs, and the absence of `undefined`/`NaN` leakage. The provider tests
-assert which providers may lock the key box and that a key-requiring provider
-refuses to send a request without one. The server tests cover content types,
-path-traversal refusal, and every `/api/enhance` failure path. The smoke test
-picks a free port and refuses to run unless the server answers as
-`"service": "prompt-forge"`, so another program on the machine can never
-produce a false pass.
+157 assertions total. The engine tests cover intent classification, slot
+overrides, section structure, all four output views, determinism,
+regex-hostile input, unicode, 92 KB inputs, and the absence of
+`undefined`/`NaN` leakage. The provider tests assert which providers may lock
+the key box and that a key-requiring provider refuses to send a request without
+one. The rubric tests pin the score of a prompt that answers every criterion to
+100 exactly, and confirm not-applicable criteria are never docked. The DOM
+tests fail the build if `app.js` looks up an id that is not in the markup, if
+script order changes, if a raw hex colour appears outside the token blocks, or
+if any foreground/background token pair in **either** theme drops below its
+WCAG threshold - so a palette tweak that makes muted text unreadable cannot be
+merged. The server tests cover content types, path-traversal refusal, and every
+`/api/enhance` failure path. The smoke test picks a free port and refuses to
+run unless the server answers as `"service": "prompt-forge"`, so another program
+on the machine can never produce a false pass.
 
 To exercise the whole API chain without a real key or network:
 
