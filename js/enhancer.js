@@ -1311,8 +1311,19 @@
     };
 
     var allowed = SECTION_ORDER[opts.detail];
+    /* Section toggles are honoured here, not in the section builders, so one
+       place decides visibility: detail level first, then the user's switches. */
+    var toggleFor = {
+      method: 'includeMethod',
+      examples: 'includeExamples',
+      edge_cases: 'includeEdgeCases',
+      quality_bar: 'includeChecklist',
+      original: 'includeOriginal'
+    };
     var ordered = {};
     allowed.forEach(function (key) {
+      var toggleKey = toggleFor[key];
+      if (toggleKey && opts[toggleKey] === false) return;
       var content = (sections[key] || []).filter(function (line) { return String(line).trim().length > 0; });
       if (content.length) ordered[key] = content;
     });

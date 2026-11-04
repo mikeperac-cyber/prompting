@@ -51,6 +51,8 @@
     busy: false,
     abort: null,
     health: null,      /* last /api/health payload */
+    objectiveVariants: [],
+    guideSection: 'principles',
     filter: 'All',
     query: ''
   };
@@ -253,6 +255,7 @@
       return;
     }
     els.objectiveExplorer.hidden = false;
+    state.objectiveVariants = variants;
     var html = [];
     variants.forEach(function (v, i) {
       var isFirst = i === 0;
@@ -270,27 +273,28 @@
       html.push('</article>');
     });
     els.objectiveGrid.innerHTML = html.join('');
+  }
 
-    /* one delegated click handler - loading a variant swaps the workbench input */
-    els.objectiveGrid.addEventListener('click', function (event) {
-      var card = event.target.closest ? event.target.closest('[data-variant]') : null;
-      if (!card) return;
-      var id = card.getAttribute('data-variant');
-      var v = variants.find(function (x) { return x.id === id; });
-      if (!v) return;
-      /* Build a prompt using this variant's task as the core objective, then
-         replace the input so the user can compare. */
-      var merged = v.task + ' ' + v.barToClear + ' ' + v.rationale;
-      els.input.value = merged;
-      state.last = null; state.lastApiText = '';
-      runAnalyze();
-      enhance(false);
-      Array.prototype.forEach.call(els.objectiveGrid.querySelectorAll('.objective-card'), function (c) {
-        c.classList.toggle('is-loaded', c.getAttribute('data-variant') === id);
-      });
-      toast('Loaded the <strong>' + v.label + '</strong> objective variant.', 'ok');
-      els.input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  /* Loads a variant into the workbench so the user can compare outputs.
+     Bound once (in bindEvents) because renderObjectiveVariants runs on every
+     enhance - binding here would stack a handler per render. */
+  function loadObjectiveVariant(id) {
+    var variants = state.objectiveVariants || [];
+    var v = null;
+    variants.forEach(function (x) { if (x.id === id) v = x; });
+    if (!v) return;
+    /* load the objective only - barToClear and rationale are teaching notes,
+       not prompt content, and must not be typed into the workbench */
+    els.input.value = v.task;
+    state.last = null;
+    state.lastApiText = '';
+    runAnalyze();
+    enhance(false);
+    Array.prototype.forEach.call(els.objectiveGrid.querySelectorAll('.objective-card'), function (c) {
+      c.classList.toggle('is-loaded', c.getAttribute('data-variant') === id);
     });
+    toast('Loaded the ' + v.label + ' objective. Compare it with the others.', 'ok');
+    els.input.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
   /* ------------------------------------------------------------ enhancement */
@@ -915,6 +919,13 @@
           window.scrollTo({ top: 0, behavior: 'smooth' });
           toast('Loaded. Compare the result with the after version in the guide.', 'ok');
         }
+      });
+    }
+
+    if (els.objectiveGrid) {
+      els.objectiveGrid.addEventListener('click', function (event) {
+        var card = event.target.closest ? event.target.closest('[data-variant]') : null;
+        if (card) loadObjectiveVariant(card.getAttribute('data-variant'));
       });
     }
 

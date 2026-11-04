@@ -172,9 +172,27 @@ test('detail levels add sections monotonically', function () {
   assert.ok(expert.indexOf('failure_modes') !== -1, 'expert must include failure modes');
 });
 
-test('toggles remove the matching sections', function () {
-  const noExamples = PF.build('name ideas for a board game', { includeExamples: false });
+test('toggles remove the matching sections at the detail level where they exist', function () {
+  /* examples and edge_cases only appear at 'detailed'; quality_bar at 'standard'.
+     Testing them at a level where they are absent anyway would pass vacuously. */
+  const noExamples = PF.build('name ideas for a board game', { includeExamples: false, detail: 'detailed' });
   assert.strictEqual(sectionsOf(noExamples).indexOf('examples'), -1, 'examples section should be gone');
+  const withExamples = PF.build('name ideas for a board game', { includeExamples: true, detail: 'detailed' });
+  assert.ok(sectionsOf(withExamples).indexOf('examples') !== -1, 'examples section should be present when enabled');
+
+  const noEdge = PF.build('name ideas for a board game', { includeEdgeCases: false, detail: 'detailed' });
+  assert.strictEqual(sectionsOf(noEdge).indexOf('edge_cases'), -1, 'edge_cases section should be gone');
+  const withEdge = PF.build('name ideas for a board game', { includeEdgeCases: true, detail: 'detailed' });
+  assert.ok(sectionsOf(withEdge).indexOf('edge_cases') !== -1, 'edge_cases should be present when enabled');
+
+  const noChecklist = PF.build('name ideas for a board game', { includeChecklist: false, detail: 'standard' });
+  assert.strictEqual(sectionsOf(noChecklist).indexOf('quality_bar'), -1, 'quality_bar section should be gone');
+  const withChecklist = PF.build('name ideas for a board game', { includeChecklist: true, detail: 'standard' });
+  assert.ok(sectionsOf(withChecklist).indexOf('quality_bar') !== -1, 'quality_bar should be present when enabled');
+
+  const noMethod = PF.build('name ideas for a board game', { includeMethod: false, detail: 'standard' });
+  assert.strictEqual(sectionsOf(noMethod).indexOf('method'), -1, 'method section should be gone');
+
   const noOriginal = PF.build('name ideas for a board game', { includeOriginal: false });
   assert.strictEqual(sectionsOf(noOriginal).indexOf('original'), -1, 'original section should be gone');
   const withOriginal = PF.build('name ideas for a board game', { includeOriginal: true });
