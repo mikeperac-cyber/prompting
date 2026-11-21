@@ -1,0 +1,12 @@
+[
+  {"id":"email","input":"email boss late"},
+  {"id":"code","input":"python script rename files"},
+  {"id":"plan","input":"study plan IELTS"},
+  {"id":"translation","input":"translate to Turkish: Hello"},
+  {"id":"image","input":"image of a red fox"},
+  {"id":"unknown","input":"xyzzy"},
+  {"id":"mixed","input":"write an email explaining a code bug"},
+  {"id":"constraint","input":"Write a note in exactly 50 words"},
+  {"id":"turkish","input":"Türkçe yanıt ver"},
+  {"id":"existing-prompt","input":"Write an email for teachers. Keep it under 50 words. Use the example: \"We are ready.\""}
+]

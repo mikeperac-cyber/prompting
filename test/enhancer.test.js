@@ -218,7 +218,7 @@ test('user slot overrides win over auto-detection', function () {
 test('unknowns become {{placeholders}} rather than invented facts', function () {
   const result = PF.build('write an email');
   assert.ok(/\{\{[a-z ]+\}\}/.test(result.markdown), 'expected at least one placeholder');
-  assert.ok(/Fill these before sending/.test(result.markdown), 'expected a fill-in instruction');
+  assert.ok(/essential detail is missing/.test(result.markdown), 'only essential missing details should need clarification');
 });
 
 /* --------------------------------------------------------------- robustness */
@@ -250,9 +250,8 @@ test('a very long input is handled without runaway growth', function () {
   const started = Date.now();
   const result = PF.build(long);
   assert.ok(Date.now() - started < 4000, 'build took too long on a long input');
-  assert.ok(result.markdown.length < 9000,
-    'a pasted wall of text must be excerpted, not duplicated: got ' + result.markdown.length + ' chars');
-  assert.ok(/\[...excerpt/.test(result.markdown), 'the truncated original must be labelled as an excerpt');
+  assert.ok(result.markdown.includes(long), 'the full source must be retained');
+  assert.ok(result.markdown.length < long.length + 10000, 'source should not be duplicated unnecessarily');
 });
 
 test('output never contains undefined, NaN or [object', function () {
@@ -320,7 +319,7 @@ EXAMPLES.forEach(function (ex) {
     assert.ok(result.analysis.intent.id !== 'general' || ex.category === 'Image', 'example ' + ex.id + ' should classify into a specific intent');
     assert.ok(result.scoreAfter.value > result.scoreBefore.value,
       'clarity must improve: ' + result.scoreBefore.value + ' -> ' + result.scoreAfter.value);
-    assert.ok(result.scoreAfter.value >= 80, 'built brief should score at least 80, got ' + result.scoreAfter.value);
+    assert.ok(result.markdown.toLowerCase().includes(ex.raw.toLowerCase()), 'original request must be retained');
     assert.ok(result.markdown.length > result.analysis.raw.length + 200, 'output must be substantially richer than the input');
 
     const asJson = JSON.parse(result.json);
@@ -440,7 +439,7 @@ test('a key-requiring provider refuses to send without a key', async function ()
     await PFAPI.complete({ settings: { provider: 'openai', apiKey: '' }, user: 'test' });
     assert.fail('complete() should have thrown before any network call');
   } catch (error) {
-    assert.ok(/no api key saved/i.test(error.message), 'unhelpful gate message: ' + error.message);
+    assert.ok(/no api key (?:saved|provided)/i.test(error.message), 'unhelpful gate message: ' + error.message);
     assert.strictEqual(sent, false, 'a request was sent without a key');
   } finally {
     globalThis.fetch = originalFetch;

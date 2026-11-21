@@ -1,0 +1,32 @@
+'use strict';
+const assert = require('assert');
+const visuals = require('../js/visuals.js');
+let v = visuals.build('Map the signup flow', {visualMode:'diagram'});
+assert(v.context.includes('```mermaid') && /template/i.test(v.context) && v.context.includes('{{'));
+assert(/diagram/i.test(v.responseInstructions));
+v = visuals.build('Design a user record', {visualMode:'schema'});
+assert(v.context.includes('```json'));
+JSON.parse(v.context.match(/```json\n([\s\S]*?)\n```/)[1]);
+assert(/schema/i.test(v.responseInstructions));
+v = visuals.build('design a system', {visualMode:'both'});
+assert(v.context.includes('```mermaid') && v.context.includes('```json'));
+assert(!/user|order|customer/i.test(v.context));
+v = visuals.build('write a thank-you email', {visualMode:'auto'});
+assert.strictEqual(v.context, '');
+v = visuals.build('include a flowchart', {visualMode:'auto'});
+assert(/diagram/i.test(v.responseInstructions));
+v = visuals.build('no diagrams', {visualMode:'diagram'});
+assert(v.conflict && !v.context);
+v = visuals.build('no diagrams', {visualMode:'none'});
+assert(!v.context && !v.responseInstructions);
+
+v = visuals.build('make a diagram', {visualMode:'diagram', avoid:'diagrams'});
+assert(v.conflict && !v.context, 'avoid field conflicts with selected diagram');
+v = visuals.build('include a diagram; no diagrams', {visualMode:'auto'});
+assert(v.conflict && !v.context, 'contradictory explicit diagram requests');
+v = visuals.build('include a schema', {visualMode:'diagram'});
+assert(v.context.includes('```json') && v.context.includes('```mermaid'), 'explicit schema should not be dropped');
+v = visuals.build('summarize this example: "include a flowchart"', {visualMode:'auto'});
+assert(!v.context, 'quoted source should not select a visual');
+
+console.log('visual checks passed');

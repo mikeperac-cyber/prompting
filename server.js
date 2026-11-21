@@ -154,6 +154,44 @@ async function handleEnhance(req, res) {
   }
 }
 
+async function handleEvren(req, res) {
+  const port = server.address().port;
+  const host = String(req.headers.host || '').toLowerCase();
+  const allowed = ['localhost:' + port, '127.0.0.1:' + port, '[::1]:' + port];
+  const remote = req.socket.remoteAddress;
+  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote) || !allowed.includes(host) || String(req.headers.origin || '').toLowerCase() !== 'http://' + host) return sendJson(res, 403, {error:'Evren proxy is available only to this local page.'});
+  if (!String(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) return sendJson(res, 415, {error:'Expected JSON.'});
+  const key = String(req.headers['x-prompt-forge-key'] || '');
+  if (!key || key.length > 8192 || /[\r\n]/.test(key)) return sendJson(res, 400, {error:'Enter a valid Evren API key.'});
+  let payload, suffix, options;
+  try {
+    payload = JSON.parse((await readBody(req)) || '{}');
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error();
+    if (payload.action === 'models') { suffix = '/models'; options = {method:'GET'}; }
+    else if (payload.action === 'chat' && String(payload.model || '').trim() && String(payload.user || '').trim()) {
+      suffix = '/chat/completions';
+      const messages = [];
+      if (payload.system) messages.push({role:'system', content:String(payload.system)});
+      messages.push({role:'user', content:String(payload.user)});
+      options = {method:'POST', body:JSON.stringify({model:String(payload.model), messages:messages, temperature:typeof payload.temperature === 'number' ? payload.temperature : 0.4, max_tokens:payload.max_tokens || 1600})};
+    } else throw new Error();
+  } catch (e) { return sendJson(res, 400, {error:'Invalid Evren request.'}); }
+  const controller = new AbortController();
+  const timer = setTimeout(function () { controller.abort(); }, TIMEOUT_MS);
+  try {
+    options.headers = {Authorization:'Bearer ' + key, 'Content-Type':'application/json', Accept:'application/json'};
+    options.signal = controller.signal; options.redirect = 'error';
+    const upstream = await fetch('https://evren-llmapi.ssyz.org.tr/v1' + suffix, options);
+    if (!upstream.ok) return sendJson(res, upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502, {error:'Evren returned HTTP ' + upstream.status + '. Check the key, model, and service access.'});
+    const data = await upstream.json();
+    if (payload.action === 'models' && Array.isArray(data.data)) return sendJson(res, 200, {data:data.data.filter(item => item && typeof item.id === 'string').map(item => ({id:item.id}))});
+    const content = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    if (typeof content !== 'string' || !content.trim()) throw new Error();
+    return sendJson(res, 200, {choices:[{message:{content:content}}]});
+  } catch (e) { return sendJson(res, 502, {error:'Could not reach Evren or read its response.'}); }
+  finally { clearTimeout(timer); }
+}
+
 const server = http.createServer(function (req, res) {
   const pathname = url.parse(req.url).pathname || '/';
 
@@ -162,6 +200,11 @@ const server = http.createServer(function (req, res) {
       ok: true, service: 'prompt-forge', keyConfigured: Boolean(apiKey()),
       upstream: UPSTREAM_BASE, defaultModel: DEFAULT_MODEL
     });
+  }
+  if (pathname === '/api/evren') {
+    if (req.method !== 'POST') return sendJson(res, 405, {error:'Use POST for /api/evren.'});
+    handleEvren(req, res);
+    return;
   }
   if (pathname === '/api/enhance') {
     if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Use POST for /api/enhance.' });

@@ -4,40 +4,21 @@ Turn rough words into structured prompts that get better answers out of any
 model. Runs **fully offline** by default, and can refine the result through an
 API (or a local model) when you want a second pass.
 
-Type this:
+Enter a few words or paste a rough prompt, then press **Enhance prompt**. The
+local engine creates a structured draft, keeping your original request and its
+facts. Edit the result before copying or downloading it. Optional API refinement
+can improve the draft, and retains the local draft if the request fails.
 
-> email my boss i will be late
+For example, enter `Plan a signup flow for a small app` and choose **Both** under
+**Visuals and schemas**. The draft includes clearly labeled Mermaid and JSON
+templates with placeholders, and asks the receiving assistant for suitable
+visuals. Auto uses visual structures for explicit visual requests; None disables
+them. Mermaid is editable source, not a rendered diagram. Templates do not
+establish real steps, relationships, or data types; replace placeholders with
+facts you know. If a choice conflicts with an explicit instruction, resolve the
+conflict before using the prompt.
 
-Get this (abridged):
-
-```markdown
-# Role
-You are a communications professional who writes short, warm, unambiguous
-messages that get replies.
-
-# Objective
-**Task:** email my boss i will be late.
-Bar to clear: Draft the message so the recipient understands the situation and
-knows exactly what to do next.
-
-# Requirements
-1. Provide a subject line plus a body of no more than three short paragraphs.
-2. State the ask within the first three sentences; do not bury it.
-...
-
-# Constraints
-- Length: as long as the answer needs and not one line longer...
-- The brief used vague wording (...). Replace each vague term with a specific
-  value, or ask for it - never carry vagueness into the answer.
-
-# If something is missing
-- If a required input is missing, ask at most three questions, ordered by how
-  much each one changes the answer. Then stop and wait.
-- Mark anything you had to invent with double braces, for example {{deadline}}...
-- Fill these before sending: {{audience}}, {{output format}}, {{tone}}...
-```
-
-A clarity score is shown before and after, using the same rubric on both.
+Clarity scores and Prompt QA are heuristics, not guarantees of prompt quality.
 
 ---
 
@@ -97,6 +78,17 @@ Providers supported (API settings, top right):
 - **Ollama** - a local model, no key, nothing leaves the machine.
 - **Custom** - anything OpenAI-shaped (LM Studio, vLLM, Groq, Together…).
 
+### Evren LLM API
+
+Choose **Evren LLM API** in API settings. The default base URL is
+`https://evren-llmapi.ssyz.org.tr/v1`; enter your API key directly in the app.
+Enter the model ID supplied by the service or click **Find available models**.
+For Evren, run `python server.py` or `node server.js` and open the printed local URL. The local server forwards the key and request to Evren without logging the key; model discovery depends on the service providing a `/models` endpoint. **Test connection** uses the
+form as shown without saving it. Save settings when ready, and select an API
+engine in the main toolbar. Provider credentials, model IDs, and custom URLs
+are kept separately per provider. Browser-stored keys are unencrypted; use the
+local proxy with a configured upstream to keep a key out of browser storage.
+
 ### "Why can't I type in the API key box?"
 
 Because the provider defaults to **Local proxy server**, which deliberately
@@ -134,8 +126,7 @@ The library at the bottom of the page holds 25 worked examples across 11
 categories. Each card shows the raw request and *why* the rewrite is better, so
 the pattern is learnable rather than magical. Load one with one click; filter by
 category chip, or search with `Ctrl+K`. `test/enhancer.test.js` asserts all 25
-are present, unique, correctly classified, and that each one scores >= 80 after
-enhancement.
+are present, unique, correctly classified, and that the original request is preserved after enhancement.
 
 | # | Category | Example |
 | --- | --- | --- |
@@ -179,8 +170,8 @@ produces the same brief, which makes it testable and safe to use offline.
    ecommerce, HR) adds context and one hard safety guardrail to the brief.
 3. **Slot extraction**: audience, tone, output format, quantities and units,
    quoted material, URLs, file names, figures, and vague-word flags.
-4. **Gap detection**: whatever is missing becomes a labelled question and a
-   `{{placeholder}}` - the engine never invents facts about your situation.
+4. **Gap handling**: essential missing information can be left as a labeled
+   placeholder or a focused question; the engine does not invent facts.
 5. **Assembly** into up to 14 sections; the detail level (compact / standard /
    detailed / expert) decides how many are emitted.
 
@@ -193,6 +184,7 @@ messages** (system + user pair as JSON).
 index.html              page structure
 assets/styles.css       light-first design tokens + dark theme, no framework
 js/enhancer.js          local engine: intents, domains, slots, scoring, render
+js/visuals.js           conservative Mermaid and JSON templates
 js/checklist.js         14-criterion rubric that grades any text 0-100
 js/guide.js             8 rules + 18 playbooks of prompt-writing instruction
 js/examples.js          the 25 worked examples
@@ -290,7 +282,12 @@ for you.
 ## Tests
 
 ```powershell
-node test/enhancer.test.js            # engine + providers: 71 assertions
+node test/prompt-quality.test.js
+node test/visuals.test.js
+node test/api-request.test.js
+node test/editor.test.js
+node test/objective.test.js
+node test/enhancer.test.js            # engine + providers
 node test/checklist.test.js           # rubric:             24 assertions
 node test/guide.test.js               # guide content:      15 assertions
 node test/dom.test.js                 # markup/CSS contract: 18 assertions
@@ -298,7 +295,7 @@ python test/smoke_server.py python    # server.py:  29 assertions
 python test/smoke_server.py node      # server.js:  29 assertions
 ```
 
-157 assertions total. The engine tests cover intent classification, slot
+The engine tests cover intent classification, slot
 overrides, section structure, all four output views, determinism,
 regex-hostile input, unicode, 92 KB inputs, and the absence of
 `undefined`/`NaN` leakage. The provider tests assert which providers may lock
@@ -327,8 +324,7 @@ python server.py            # open the page, click Enhance
 
 `Ctrl+Enter` enhance · `Ctrl+K` search examples · `Esc` close settings.
 
-In **Local engine** mode nothing is transmitted anywhere. Input, options and
-history stay in `localStorage` on this device (last 25 prompts). The API is
+In **Local engine** mode nothing is transmitted anywhere. Recent inputs and options are stored in `localStorage` on this device (last 25 prompts). The API is
 only contacted when you select an API mode, and the page never sends your
 prompt anywhere else.
 
@@ -347,3 +343,20 @@ prompt anywhere else.
 - The API refine pass returns prose, so after refining it the JSON / plain-text
   / messages tabs rebuild from the local structure. Press **Re-run** for the
   local draft.
+
+## Templates and Prompt QA
+
+Choose **Load template** to insert an editable playbook; replace the `{{placeholders}}` with facts you know. The selected template can also guide the local engine with **Prefer selected template**. With no selection, the engine detects intent from the input. Optional slots override detected values and defaults. Loading an example selects its detected template.
+
+**Prompt QA** grades the actual generated Markdown, including API-refined text when available. It lists evidence and fixes for partial or missing criteria. Use **Print / save QA as PDF** and choose your browser's PDF printer to save the scorecard. **Copy as prompt** copies the generated Markdown regardless of the selected output tab; review any remaining placeholders before sending. The rubric is heuristic and its score is not a guarantee of quality.
+
+## Manual quality review
+
+Try the short inputs and longer source material in `test/prompt-quality.test.js`
+using the offline engine. Review whether the resulting prompt preserves the facts,
+uses only useful constraints, and avoids irrelevant visuals or invented
+relationships. Try the visual modes and copy an edited fenced block. When an API
+provider is configured, repeat the same cases and compare fidelity and usability;
+the network request sends the original request, supplied context, and options to
+the selected provider. Automated checks do not prove semantic quality, and model
+output may contain errors or assumptions.

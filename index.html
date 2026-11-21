@@ -52,9 +52,19 @@
     <textarea id="input" spellcheck="true" rows="7"
       placeholder="Type anything rough, e.g.&#10;&#10;email my boss i will be late&#10;python script to rename files&#10;should i take the new job offer"></textarea>
 
+    <div class="cta-row">
+      <label for="templateSelect">Load template</label>
+      <select id="templateSelect"><option value="">Choose a template</option></select>
+      <button type="button" class="btn btn-tiny" id="loadTemplateBtn">Load template</button>
+      <label class="check"><input type="checkbox" id="preferTemplate" checked /> Prefer selected template</label>
+    </div>
+    <label class="field-inline" for="visualMode"><span>Visuals and schemas</span>
+      <select id="visualMode"><option value="auto">Auto</option><option value="none">None</option><option value="diagram">Diagram</option><option value="schema">Schema</option><option value="both">Both</option></select>
+    </label>
+    <p class="muted tiny">API refinement sends your request and supplied context to the selected provider. Visual templates are shown as editable source.</p>
     <div class="meterbar">
       <div class="meter">
-        <div class="meter-labels"><span>Input clarity</span><strong id="scoreInputValue">0</strong></div>
+        <div class="meter-labels"><span>Input clarity (advisory)</span><strong id="scoreInputValue">0</strong></div>
         <div class="meter-track"><div class="meter-fill" id="scoreInputFill"></div></div>
       </div>
       <p class="diagnosis" id="diagnosis" aria-live="polite">Start typing &mdash; the engine detects intent, audience, format and what is missing.</p>
@@ -75,6 +85,7 @@
 
     <details class="slots" id="slotPanel">
       <summary><span class="step">2</span> Optional slots <span class="muted">&mdash; leave blank and the engine fills safe defaults</span></summary>
+      <p class="muted">Leave fields blank to use detected values or template defaults. Supply facts only when you know them.</p>
       <div class="slot-grid">
         <label class="slot"><span>Role</span><input id="slotRole" type="text" placeholder="auto-detect" /></label>
         <label class="slot"><span>Audience</span><input id="slotAudience" type="text" placeholder="auto-detect" /></label>
@@ -114,12 +125,11 @@
       <button type="button" role="tab" class="tab" data-view="plaintext" aria-selected="false">Plain text</button>
       <button type="button" role="tab" class="tab" data-view="json" aria-selected="false">JSON</button>
       <button type="button" role="tab" class="tab" data-view="messages" aria-selected="false">Chat messages</button>
-      <button type="button" role="tab" class="tab" data-view="checklist" aria-selected="false">Checklist</button>
+      <button type="button" role="tab" class="tab" data-view="checklist" aria-selected="false">Prompt QA</button>
     </div>
 
-    <pre id="output" class="output" tabindex="0" aria-live="polite"><span class="placeholder">Your enhanced prompt appears here.
-
-Try: <code>email my boss i will be late</code></span></pre>
+    <label for="output" class="muted tiny">Edit your prompt before copying or downloading</label>
+    <textarea id="output" class="output" aria-label="Editable enhanced prompt" spellcheck="true" placeholder="Your enhanced prompt appears here."></textarea>
 
     <!-- ============ OBJECTIVE EXPLORER ============ -->
     <section class="objective-explorer" id="objectiveExplorer" hidden>
@@ -134,6 +144,8 @@ Try: <code>email my boss i will be late</code></span></pre>
 
     <div class="cta-row output-actions">
       <button type="button" class="btn" id="copyBtn">Copy</button>
+      <button type="button" class="btn" id="copyPromptBtn">Copy as prompt</button>
+      <button type="button" class="btn" id="printChecklistBtn">Print / save QA as PDF</button>
       <button type="button" class="btn" id="downloadBtn">Download</button>
       <button type="button" class="btn" id="againBtn" title="Re-run the engine on the current input">Re-run</button>
       <span class="muted tiny" id="metaLine"></span>
@@ -190,6 +202,7 @@ Try: <code>email my boss i will be late</code></span></pre>
       <span>Provider</span>
       <select id="apiProvider">
         <option value="proxy">Local proxy server (key stays on the server)</option>
+        <option value="evren">Evren LLM API</option>
         <option value="openai">OpenAI</option>
         <option value="openrouter">OpenRouter</option>
         <option value="anthropic">Anthropic</option>
@@ -199,17 +212,20 @@ Try: <code>email my boss i will be late</code></span></pre>
     </label>
     <label class="field">
       <span>Model</span>
-      <input id="apiModel" type="text" placeholder="gpt-4o-mini" spellcheck="false" />
+      <input id="apiModel" type="text" list="apiModels" placeholder="gpt-4o-mini" spellcheck="false" />
+      <datalist id="apiModels"></datalist>
     </label>
+    <button type="button" class="btn btn-tiny" id="apiFindModels">Find available models</button>
     <label class="field">
       <span>Base URL</span>
       <input id="apiBaseUrl" type="text" placeholder="https://api.openai.com/v1" spellcheck="false" />
     </label>
     <label class="field">
-      <span>API key <small class="muted">stored only in this browser&rsquo;s localStorage</small></span>
+      <span>API key <small class="muted">saved unencrypted in this browser on this device</small></span>
       <input id="apiKey" type="password" placeholder="sk-..." spellcheck="false" autocomplete="off" />
     </label>
     <p class="field-note" id="keyNote"></p>
+    <p class="muted tiny">Changing providers loads only that provider’s saved model, URL, and key. Save settings to apply changes.</p>
     <button type="button" class="btn btn-tiny" id="keySwitchBtn" hidden>Let me paste a key instead</button>
     <div class="field-row">
       <label class="field">
@@ -231,6 +247,7 @@ Try: <code>email my boss i will be late</code></span></pre>
       <button type="button" class="btn" id="apiTest">Test connection</button>
       <button type="button" class="btn btn-ghost" id="apiForget">Forget key</button>
     </div>
+    <p class="muted tiny">Test connection and Find available models use the values currently shown; neither saves them. Finding models sends the key to the selected provider.</p>
     <p class="status" id="apiTestResult" role="status" aria-live="polite"></p>
 
     <div class="callout">
@@ -248,6 +265,7 @@ Try: <code>email my boss i will be late</code></span></pre>
   <p class="noscript">This page needs JavaScript: the prompt engine runs locally in your browser.</p>
 </noscript>
 
+<script src="js/visuals.js"></script>
 <script src="js/enhancer.js"></script>
 <script src="js/examples.js"></script>
 <script src="js/guide.js"></script>

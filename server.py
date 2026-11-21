@@ -65,6 +65,11 @@ def guess_type(path):
     return ctype, encoding
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "PromptForge/1.0"
     protocol_version = "HTTP/1.1"
@@ -144,7 +149,55 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     # ------------------------------------------------------------- proxy
+    def evren_proxy(self):
+        # Only this local page may call this route, and the destination is fixed.
+        port = self.server.server_address[1]
+        host = self.headers.get('Host', '').lower()
+        allowed = {'127.0.0.1:%d' % port, 'localhost:%d' % port, '[::1]:%d' % port}
+        if self.client_address[0] not in ('127.0.0.1', '::1') or host not in allowed or self.headers.get('Origin', '').lower() != 'http://' + host:
+            return self.send_json(403, {'ok': False, 'error': 'Evren proxy is available only to this local page.'})
+        if not self.headers.get('Content-Type', '').lower().startswith('application/json'):
+            return self.send_json(415, {'ok': False, 'error': 'Expected JSON.'})
+        key = self.headers.get('X-Prompt-Forge-Key', '')
+        if not key or len(key) > 8192 or '\r' in key or '\n' in key:
+            return self.send_json(400, {'ok': False, 'error': 'Enter a valid Evren API key.'})
+        try:
+            payload = json.loads(self.read_body().decode('utf-8') or '{}')
+            if not isinstance(payload, dict): raise ValueError('Expected an object.')
+            action = payload.get('action')
+            if action == 'models':
+                suffix, body, method = '/models', None, 'GET'
+            elif action == 'chat':
+                model = str(payload.get('model') or '').strip()
+                user = str(payload.get('user') or '').strip()
+                if not model or not user: raise ValueError('Model and request are required.')
+                messages = []
+                if payload.get('system'): messages.append({'role':'system', 'content':str(payload['system'])})
+                messages.append({'role':'user', 'content':user})
+                body = json.dumps({'model':model, 'messages':messages, 'temperature':float(payload.get('temperature', 0.4)), 'max_tokens':int(payload.get('max_tokens') or 1600)}).encode('utf-8')
+                suffix, method = '/chat/completions', 'POST'
+            else: raise ValueError('Unknown action.')
+        except (ValueError, TypeError, UnicodeDecodeError):
+            return self.send_json(400, {'ok': False, 'error': 'Invalid Evren request.'})
+        request = urllib.request.Request('https://evren-llmapi.ssyz.org.tr/v1' + suffix, data=body, method=method, headers={'Authorization':'Bearer ' + key, 'Content-Type':'application/json', 'Accept':'application/json'})
+        try:
+            with urllib.request.build_opener(NoRedirect).open(request, timeout=REQUEST_TIMEOUT) as response:
+                data = json.loads(response.read(1500000).decode('utf-8'))
+            if action == 'models':
+                if not isinstance(data.get('data'), list): raise ValueError('Invalid models response.')
+                return self.send_json(200, {'data':[{'id':item['id']} for item in data['data'] if isinstance(item, dict) and isinstance(item.get('id'), str)]})
+            choices = data.get('choices') or []
+            content = (choices[0].get('message') or {}).get('content') if choices else None
+            if not isinstance(content, str) or not content.strip(): raise ValueError('No text response.')
+            return self.send_json(200, {'choices':[{'message':{'content':content}}]})
+        except urllib.error.HTTPError as error:
+            return self.send_json(error.code if 400 <= error.code < 600 else 502, {'error':'Evren returned HTTP %s. Check the key, model, and service access.' % error.code})
+        except Exception:
+            return self.send_json(502, {'error':'Could not reach Evren or read its response.'})
+
     def do_POST(self):
+        if self.path.split("?", 1)[0] == "/api/evren":
+            return self.evren_proxy()
         if self.path.split("?", 1)[0] != "/api/enhance":
             return self.send_json(404, {"ok": False, "error": "Unknown endpoint. Use POST /api/enhance."})
 

@@ -47,7 +47,7 @@ test('the verbatim input is preserved in the Original section, not the Objective
   const objective = r.built.sections.objective.join(' ');
   const original = (r.built.sections.original || []).join(' ');
   /* the Original section normalises whitespace, so compare the same way */
-  const verbatim = SCREENSHOT_INPUT.replace(/\s+/g, ' ').trim();
+  const verbatim = SCREENSHOT_INPUT;
   assert.ok(original.indexOf(verbatim) !== -1, 'verbatim input must survive in Original, got: ' + original);
   assert.ok(objective.indexOf('make sure') === -1, 'objective must not carry the raw phrasing');
 });
