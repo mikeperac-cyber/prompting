@@ -1,0 +1,26 @@
+{
+  "env": {
+    "browser": true,
+    "es6": true,
+    "node": true
+  },
+  "extends": "eslint:recommended",
+  "parserOptions": {
+    "ecmaVersion": 2018,
+    "sourceType": "script"
+  },
+  "rules": {
+    "no-var": "warn",
+    "prefer-const": "warn",
+    "no-console": "off",
+    "no-unused-vars": "warn",
+    "eqeqeq": ["warn", "smart"],
+    "curly": ["warn", "all"],
+    "no-eval": "error",
+    "no-implied-eval": "error",
+    "no-sequences": "error",
+    "no-unreachable-loop": "error",
+    "no-useless-return": "error",
+    "no-with": "error"
+  }
+}

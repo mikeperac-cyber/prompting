@@ -139,13 +139,13 @@
   }
 
   function validateSettings(settings, options) {
-    var config = withDefaults(settings), opts = options || {};
+    const config = withDefaults(settings), opts = options || {};
     if (config.provider === 'proxy') return {ok: true, error: ''};
     if (config.provider === 'evren' && config.baseUrl !== PROVIDERS.evren.baseUrl) return {ok:false, error:'Evren uses its configured service URL. Choose Custom for another endpoint.'};
-    var url;
+    let url;
     try { url = new URL(config.baseUrl); } catch (e) { return {ok:false, error:'Enter a valid base URL including http:// or https://.'}; }
     if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) return {ok:false, error:'Use an HTTP(S) base URL without credentials, query parameters, or a fragment.'};
-    var local = /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(url.hostname);
+    const local = /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(url.hostname);
     if (url.protocol !== 'https:' && !local && config.apiKey) return {ok:false, error:'Use HTTPS when sending an API key, except to a local loopback address.'};
     if (!opts.allowIncomplete && PROVIDERS[config.provider].needsKey && !config.apiKey) return {ok:false, error:'No API key provided for ' + PROVIDERS[config.provider].label + '. Enter one in API settings.'};
     if (!opts.allowIncomplete && !opts.allowMissingModel && config.provider === 'evren' && !config.model) return {ok:false, error:'Enter the model ID provided by the Evren service.'};
@@ -238,14 +238,26 @@
   }
 
   /* ------------------------------------------------------------- main call */
+  /**
+   * Enhances a prompt using the configured provider
+   * @param {Object} options - Options including user prompt, settings, and optional context
+   * @param {string} options.user - The user's rough prompt
+   * @param {Object} options.settings - API settings
+   * @param {string} [options.system] - Optional system prompt
+   * @param {number} [options.maxTokens] - Optional max tokens override
+   * @returns {Promise<Object>} Response with content and metadata
+   * @throws {Error} If validation fails or API call fails
+   */
   async function complete(options) {
-    var settings = withDefaults(options.settings);
-    var validation = validateSettings(settings);
-    if (!validation.ok) throw new Error(validation.error);
-    var system = options.system || '';
-    var user = String(options.user || '');
-    var provider = settings.provider;
-    var maxTokens = options.maxTokens || settings.maxTokens;
+    let settings = withDefaults(options.settings);
+    let validation = validateSettings(settings);
+    if (!validation.ok) {
+      throw new Error(validation.error);
+    }
+    let system = options.system || '';
+    let user = String(options.user || '');
+    let provider = settings.provider;
+    let maxTokens = options.maxTokens || settings.maxTokens;
 
     if (provider === 'evren') {
       var evren = await requestJson('/api/evren', {

@@ -16,70 +16,90 @@
 
   /* ---------------------------------------------------------------- utils */
   function normalize(value) {
-    return String(value == null ? '' : value)
+    if (typeof value !== 'string') {
+      throw new Error('Input must be a string');
+    }
+    return String(value)
       .replace(/\r\n?/g, '\n')
       .replace(/[ \t]{2,}/g, ' ')
       .replace(/ *\n */g, '\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
   }
-  function escapeRe(value) { return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
-  function lc(value) { return String(value == null ? '' : value).toLowerCase(); }
+  function escapeRe(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  function lc(value) {
+    return String(value == null ? '' : value).toLowerCase();
+  }
 
   function wordHit(lowerText, term) {
-    var needle = escapeRe(lc(term).trim());
+    const needle = escapeRe(lc(term).trim());
     if (!needle) return false;
     return new RegExp('(^|[^a-z0-9])' + needle + '($|[^a-z0-9])').test(lowerText);
   }
   function hitsIn(lowerText, terms) {
-    var found = [], i;
-    for (i = 0; i < terms.length; i++) {
-      if (wordHit(lowerText, terms[i])) found.push(terms[i]);
+    const found = [];
+    for (const term of terms) {
+      if (wordHit(lowerText, term)) found.push(term);
     }
     return found;
   }
   function wordCount(text) {
-    var m = normalize(text).match(/[^\s]+/g);
+    const m = normalize(text).match(/[^\s]+/g);
     return m ? m.length : 0;
   }
   function sentenceList(text) {
-    var flat = normalize(text);
+    const flat = normalize(text);
     if (!flat) return [];
-    return flat.split(/\n+|(?<=[.!?])\s+/).map(function (s) { return s.trim(); })
-      .filter(function (s) { return s.length > 0; });
+    return flat.split(/\n+|(?<=[.!?])\s+/).map(s => s.trim())
+      .filter(s => s.length > 0);
   }
   function unique(list) {
-    var out = [], seen = Object.create(null);
-    (list || []).forEach(function (item) {
-      var key = String(item);
-      if (key && !seen[key]) { seen[key] = 1; out.push(item); }
+    const out = [];
+    const seen = Object.create(null);
+    (list || []).forEach(item => {
+      const key = String(item);
+      if (key && !seen[key]) {
+        seen[key] = 1;
+        out.push(item);
+      }
     });
     return out;
   }
   function cap(text) {
-    var s = String(text || '');
+    const s = String(text || '');
     return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
   }
-  function trimDot(text) { return String(text || '').replace(/\s*[.!?;:]\s*$/, '').trim(); }
+  function trimDot(text) {
+    return String(text || '').replace(/\s*[.!?;:]\s*$/, '').trim();
+  }
   /* Cut long material at a word boundary so a pasted article cannot flood the brief. */
   function shorten(text, max) {
-    var s = String(text || '').trim();
+    let s = String(text || '').trim();
     if (s.length <= max) return s;
-    var head = s.slice(0, max);
-    var lastSpace = head.lastIndexOf(' ');
+    let head = s.slice(0, max);
+    const lastSpace = head.lastIndexOf(' ');
     if (lastSpace > max * 0.6) head = head.slice(0, lastSpace);
     return head + '\u2026';
   }
 
   /* -------------------------------------------------------------- polishing */
-  var FILLER_HEAD = /^(hey|hi|hello|yo|ok|okay|so|please|pls|kindly|can you|could you|can u|could u|i want you to|i want to|i need you to|i need to|i need|i would like you to|would you|help me to|help me|let's|lets|make me|create me|write me|give me|need|want)\b[:,.\-]?\s*/i;
-  var FILLER_TAIL = /\s*(thanks|thank you|thx|ty|pls|please|asap|cheers|appreciate it|much appreciated)\s*[.!]*\s*$/i;
+  const FILLER_HEAD = /^(hey|hi|hello|yo|ok|okay|so|please|pls|kindly|can you|could you|can u|could u|i want you to|i want to|i need you to|i need to|i need|i would like you to|would you|help me to|help me|let's|lets|make me|create me|write me|give me|need|want)\b[:,.\-]?\s*/i;
+  const FILLER_TAIL = /\s*(thanks|thank you|thx|ty|pls|please|asap|cheers|appreciate it|much appreciated)\s*[.!]*\s*$/i;
 
   function polish(text) {
-    var out = normalize(text), before;
+    let out = normalize(text);
+    let before;
     if (!out) return '';
-    do { before = out; out = out.replace(FILLER_HEAD, '').trim(); } while (out !== before && out.length > 0);
-    do { before = out; out = out.replace(FILLER_TAIL, '').trim(); } while (out !== before && out.length > 0);
+    do {
+      before = out;
+      out = out.replace(FILLER_HEAD, '').trim();
+    } while (out !== before && out.length > 0);
+    do {
+      before = out;
+      out = out.replace(FILLER_TAIL, '').trim();
+    } while (out !== before && out.length > 0);
     return out;
   }
 
@@ -924,86 +944,150 @@
   }
 
   /* ------------------------------------------------------------ analysing */
+  /**
+   * Analyzes a rough prompt and extracts intent, slots, and context
+   * @param {string} rawText - The input text to analyze
+   * @returns {Object} Analysis result with intent, slots, and diagnosis
+   */
   function analyze(rawText) {
-    var raw = normalize(rawText);
-    var lower = lc(raw);
-    var i, best = null, bestScore = 0, scores = [];
+    // Input validation
+    if (typeof rawText !== 'string') {
+      throw new Error('Input must be a string');
+    }
 
-    for (i = 0; i < INTENTS.length; i++) {
-      var intent = INTENTS[i];
+    const raw = normalize(rawText);
+    if (raw.length === 0) {
+      return {
+        raw: '',
+        cleaned: '',
+        words: 0,
+        confidence: 0,
+        sentences: [],
+        intent: INTENTS[INTENTS.length - 1], // fallback to general
+        intentScores: [],
+        domain: null,
+        tech: [],
+        audience: '',
+        tone: '',
+        outputFormat: '',
+        quantities: [],
+        quotes: [], urls: [], files: [], numbers: [],
+        isQuestion: false,
+        vague: [],
+        missing: [
+          { slot: 'context', ask: 'Please provide text to enhance.' }
+        ]
+      };
+    }
+
+    const lower = lc(raw);
+    let best = null;
+    let bestScore = 0;
+    const scores = [];
+
+    for (const intent of INTENTS) {
       if (!intent.keywords.length) continue;
-      var found = hitsIn(lower, intent.keywords);
+      const found = hitsIn(lower, intent.keywords);
       /* distinct keyword matches, weighted: longer phrases are more specific */
-      var score = 0;
-      for (var k = 0; k < found.length; k++) {
-        score += found[k].indexOf(' ') > -1 ? 3 : 2;
+      let score = 0;
+      for (const hit of found) {
+        score += hit.indexOf(' ') > -1 ? 3 : 2;
       }
       scores.push({ id: intent.id, label: intent.label, score: score, hits: found });
-      if (score > bestScore) { bestScore = score; best = intent; }
+      if (score > bestScore) {
+        bestScore = score;
+        best = intent;
+      }
     }
-    scores.sort(function (a, b) { return b.score - a.score; });
-    var fallback = null;
-    for (i = 0; i < INTENTS.length; i++) { if (INTENTS[i].id === 'general') fallback = INTENTS[i]; }
-    var chosen = bestScore >= 2 ? best : fallback;
-    if ((scores.length > 1 && scores[0].score > 0 && scores[0].score === scores[1].score) || /\b(?:summari[sz]e|summari[sz]ing)\b[\s\S]*\band\s+translate\b/i.test(raw) || /\b(?:write|draft)\b[\s\S]*\bemail\b[\s\S]*\band\s+(?:build|write|create)\b/i.test(raw) || /\bemail\b/i.test(raw) && /\b(?:bug|error|crash)\b/i.test(raw) && !/\b(?:fix|debug)\b/i.test(raw)) chosen = fallback;
+    scores.sort((a, b) => b.score - a.score);
 
-    if (/\b(?:fix|correct) (?:the )?grammar\b/i.test(raw) && chosen === fallback) chosen = INTENTS.filter(function (entry) { return entry.id === 'writing-edit'; })[0];
+    const fallback = INTENTS.find(entry => entry.id === 'general');
+    let chosen = bestScore >= 2 ? best : fallback;
 
-    var domain = null;
-    for (i = 0; i < DOMAINS.length; i++) {
-      if (hitsIn(lower, DOMAINS[i].keywords).length > 0) { domain = DOMAINS[i]; break; }
+    // Special case handling
+    if ((scores.length > 1 && scores[0].score > 0 && scores[0].score === scores[1].score) ||
+        /\b(?:summari[sz]e|summari[sz]ing)\b[\s\S]*\band\s+translate\b/i.test(raw) ||
+        /\b(?:write|draft)\b[\s\S]*\bemail\b[\s\S]*\band\s+(?:build|write|create)\b/i.test(raw) ||
+        /\bemail\b/i.test(raw) && /\b(?:bug|error|crash)\b/i.test(raw) && !/\b(?:fix|debug)\b/i.test(raw)) {
+      chosen = fallback;
     }
 
-    var cleaned = polish(raw);
-    var sentences = sentenceList(raw);
-    var quantities = detectQuantities(lower);
-    var formatWords = findAll(lower, FORMAT_WORDS);
-    var audienceWord = findFirst(lower, AUDIENCE_WORDS);
-    var forWho = '';
-    var m = raw.match(/\bfor (my|our|the|his|her|their)\s+(?!better|worse|best|worst|good|great|new|old|clear|simple|quick|fast|slow|easy|hard|difficult|basic|advanced|professional|personal|business|company)([a-z][a-z -]{2,28}?)(?=[,.;:!?]|$|\s+(?:that|which|to|because|and|so|in|on|with)\b)/i);
-    if (m) forWho = (m[1] + ' ' + m[2].trim()).toLowerCase();
+    if (/\b(?:fix|correct) (?:the )?grammar\b/i.test(raw) && chosen === fallback) {
+      chosen = INTENTS.find(entry => entry.id === 'writing-edit');
+    }
 
-    var quotes = grab(raw, ['["\u201c]([^"\u201d]{3,200})["\u201d]']);
-    var urls = grab(raw, ['https?://[^\\s"<>]+', 'www\\.[^\\s"<>]+']);
-    var files = grab(raw, ['[\\w./\\\\-]+\\.(js|ts|tsx|jsx|py|csv|xlsx?|json|md|txt|pdf|sql|html|css|sh|zip)\\b']);
-    var numbers = grab(raw, ['\\b\\d+(?:[.,]\\d+)?\\s?(?:%|percent|usd|eur|gbn|gbp|inr|k|m|bn|dollars?|euros?|pounds?)\\b', '\\b\\d{4}\\b']);
+    let domain = null;
+    for (const domainEntry of DOMAINS) {
+      if (hitsIn(lower, domainEntry.keywords).length > 0) {
+        domain = domainEntry;
+        break;
+      }
+    }
 
-    var isQuestion = /\?\s*$/.test(raw) || /^(what|why|how|when|where|who|which|can|could|should|is|are|do|does|did|would)\b/i.test(cleaned);
-    var vagueHits = findAll(lower, VAGUE_WORDS);
+    const cleaned = polish(raw);
+    const sentences = sentenceList(raw);
+    const quantities = detectQuantities(lower);
+    const formatWords = findAll(lower, FORMAT_WORDS);
+    const audienceWord = findFirst(lower, AUDIENCE_WORDS);
+    let forWho = '';
+    const m = raw.match(/\bfor (my|our|the|his|her|their)\s+(?!better|worse|best|worst|good|great|new|old|clear|simple|quick|fast|slow|easy|hard|difficult|basic|advanced|professional|personal|business|company)([a-z][a-z -]{2,28}?)(?=[,.;:!?]|$|\s+(?:that|which|to|because|and|so|in|on|with)\b)/i);
+    if (m) {
+      forWho = (m[1] + ' ' + m[2].trim()).toLowerCase();
+    }
 
-    var audience = audienceWord ? articulate(audienceWord) : (forWho ? forWho : '');
-    var tone = findFirst(lower, TONE_WORDS);
-    var outputFormat = formatWords.length ? unique(formatWords).join(', ') : '';
-    var subjectSupplied = quotes.length > 0 || urls.length > 0 || files.length > 0 || wordCount(raw) >= 14 ||
+    const quotes = grab(raw, ['["\u201c]([^"\u201d]{3,200})["\u201d]']);
+    const urls = grab(raw, ['https?://[^\\s"<>]+', 'www\\.[^\\s"<>]+']);
+    const files = grab(raw, ['[\\w./\\\\-]+\\.(js|ts|tsx|jsx|py|csv|xlsx?|json|md|txt|pdf|sql|html|css|sh|zip)\\b']);
+    const numbers = grab(raw, ['\\b\\d+(?:[.,]\\d+)?\\s?(?:%|percent|usd|eur|gbn|gbp|inr|k|m|bn|dollars?|euros?|pounds?)\\b', '\\b\\d{4}\\b']);
+
+    const isQuestion = /\?\s*$/.test(raw) || /^(what|why|how|when|where|who|which|can|could|should|is|are|do|does|did|would)\b/i.test(cleaned);
+    const vagueHits = findAll(lower, VAGUE_WORDS);
+
+    const audience = audienceWord ? articulate(audienceWord) : (forWho ? forWho : '');
+    const tone = findFirst(lower, TONE_WORDS);
+    const outputFormat = formatWords.length ? unique(formatWords).join(', ') : '';
+    const subjectSupplied = quotes.length > 0 || urls.length > 0 || files.length > 0 || wordCount(raw) >= 14 ||
       findAll(lower, TECH_WORDS).length > 0 || /\b(his|her|their|this|these|that|the)\b\s+[a-z]+/.test(lower);
 
-    var missing = [];
-    if (!audience) missing.push({ slot: 'audience', ask: 'Who reads the result? A busy boss, a beginner, a client and a recruiter all need different wording.' });
-    if (!outputFormat) missing.push({ slot: 'output format', ask: 'What shape should the answer take - table, bullets, JSON, email, code?' });
-    if (!tone) missing.push({ slot: 'tone', ask: 'What register - formal, friendly, blunt, persuasive?' });
-    if (!quantities.length) missing.push({ slot: 'length', ask: 'How long? A word budget stops the model padding.' });
-    if (!subjectSupplied) missing.push({ slot: 'the actual material', ask: 'Attach or paste the thing to work on (the text, data, error, file) or say where it comes from.' });
-    if (wordCount(raw) < 8) missing.push({ slot: 'context', ask: 'Give one line of background: why this matters and what happens next.' });
+    const missing = [];
+    if (!audience) {
+      missing.push({ slot: 'audience', ask: 'Who reads the result? A busy boss, a beginner, a client and a recruiter all need different wording.' });
+    }
+    if (!outputFormat) {
+      missing.push({ slot: 'output format', ask: 'What shape should the answer take - table, bullets, JSON, email, code?' });
+    }
+    if (!tone) {
+      missing.push({ slot: 'tone', ask: 'What register - formal, friendly, blunt, persuasive?' });
+    }
+    if (!quantities.length) {
+      missing.push({ slot: 'length', ask: 'How long? A word budget stops the model padding.' });
+    }
+    if (!subjectSupplied) {
+      missing.push({ slot: 'the actual material', ask: 'Attach or paste the thing to work on (the text, data, error, file) or say where it comes from.' });
+    }
+    if (wordCount(raw) < 8) {
+      missing.push({ slot: 'context', ask: 'Give one line of background: why this matters and what happens next.' });
+    }
 
     return {
-      raw: raw,
-      cleaned: cleaned,
+      raw,
+      cleaned,
       words: wordCount(raw),
       confidence: confidenceOf({ intentScores: scores }),
-      sentences: sentences,
+      sentences,
       intent: chosen,
       intentScores: scores,
       runnerUp: scores.length > 1 ? scores[1] : null,
-      domain: domain,
+      domain,
       tech: findAll(lower, TECH_WORDS),
-      audience: audience,
-      tone: tone,
-      outputFormat: outputFormat,
-      quantities: quantities,
-      quotes: quotes, urls: urls, files: files, numbers: numbers,
-      isQuestion: isQuestion,
+      audience,
+      tone,
+      outputFormat,
+      quantities,
+      quotes, urls, files, numbers,
+      isQuestion,
       vague: vagueHits,
-      missing: missing
+      missing
     };
   }
 

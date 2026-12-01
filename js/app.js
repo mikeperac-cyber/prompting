@@ -30,6 +30,7 @@
     templateSelect: $('templateSelect'), loadTemplateBtn: $('loadTemplateBtn'), preferTemplate: $('preferTemplate'),
     copyPromptBtn: $('copyPromptBtn'), printChecklistBtn: $('printChecklistBtn'),
     copyBtn: $('copyBtn'), downloadBtn: $('downloadBtn'), againBtn: $('againBtn'),
+    saveSessionBtn: $('saveSessionBtn'), exportSessionBtn: $('exportSessionBtn'),
     randomBtn: $('randomBtn'), pasteBtn: $('pasteBtn'), clearBtn: $('clearBtn'), clearHistoryBtn: $('clearHistoryBtn'),
     historyList: $('historyList'), exampleGrid: $('exampleGrid'), exampleSearch: $('exampleSearch'),
     categoryChips: $('categoryChips'), exampleCount: $('exampleCount'), toasts: $('toasts'),
@@ -63,41 +64,89 @@
   /* ------------------------------------------------------------- storage */
   function storageGet(key, fallback) {
     try {
-      var raw = window.localStorage.getItem(key);
+      const raw = window.localStorage.getItem(key);
       if (!raw) return fallback;
-      var parsed = JSON.parse(raw);
+      const parsed = JSON.parse(raw);
       return parsed === null || parsed === undefined ? fallback : parsed;
     } catch (e) { return fallback; }
   }
   function storageSet(key, value) {
-    try { window.localStorage.setItem(key, JSON.stringify(value)); return true; }
-    catch (e) { return false; }
+    try {
+      window.localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
   function defaultSettings() {
     return { engine: 'hybrid', provider: 'proxy', model: '', baseUrl: '', apiKey: '', temperature: 0.4, timeoutSec: 60, styleNote: '' };
   }
   function readProviderKeys() {
-    var keys = storageGet(LS_SETTINGS + '.keys', {});
+    const keys = storageGet(LS_SETTINGS + '.keys', {});
     if (!keys || typeof keys !== 'object' || Array.isArray(keys)) keys = {};
-    var legacy = storageGet(LS_SETTINGS + '.key', '');
+    const legacy = storageGet(LS_SETTINGS + '.key', '');
     if (legacy) {
-      var saved = storageGet(LS_SETTINGS, {});
-      var provider = saved && saved.provider || 'proxy';
+      const saved = storageGet(LS_SETTINGS, {});
+      const provider = saved && saved.provider || 'proxy';
       if (!keys[provider]) keys[provider] = legacy;
       if (storageSet(LS_SETTINGS + '.keys', keys)) {
-        try { window.localStorage.removeItem(LS_SETTINGS + '.key'); } catch (e) { /* leave legacy untouched */ }
+        try {
+          window.localStorage.removeItem(LS_SETTINGS + '.key');
+        } catch (e) {
+          /* leave legacy untouched */
+        }
       }
     }
     return keys;
   }
   function readProviderProfiles() {
-    var profiles = storageGet(LS_SETTINGS + '.providers', {});
+    const profiles = storageGet(LS_SETTINGS + '.providers', {});
     if (!profiles || typeof profiles !== 'object' || Array.isArray(profiles)) profiles = {};
-    var saved = storageGet(LS_SETTINGS, {});
+    const saved = storageGet(LS_SETTINGS, {});
     if (saved && saved.provider && !profiles[saved.provider]) {
-      profiles[saved.provider] = {model: saved.model || '', baseUrl: saved.baseUrl || ''};
+      profiles[saved.provider] = { model: saved.model || '', baseUrl: saved.baseUrl || '' };
     }
     return profiles;
+  }
+
+  /* ------------------------------------------------------------- logging */
+  const DEBUG_MODE = false; // Set to true for verbose console logging during development
+  const logger = {
+    debug: function(msg, data) {
+      if (DEBUG_MODE && window.console && console.log) {
+        console.log('[DEBUG]', msg, data || '');
+      }
+    },
+    info: function(msg) {
+      console.log('[INFO]', msg);
+    },
+    warn: function(msg, error) {
+      console.warn('[WARN]', msg, error || '');
+    },
+    error: function(msg, error) {
+      console.error('[ERROR]', msg, error || '');
+    }
+  };
+
+  /* ------------------------------------------------------------- performance monitoring */
+  const perfStats = {
+    analyze: 0,
+    build: 0,
+    render: 0,
+    critique: 0
+  };
+
+  function logPerformance(operation, duration) {
+    perfStats[operation] = duration;
+    logger.debug(`Performance: ${operation} took ${duration.toFixed(2)}ms`);
+  }
+
+  function getPerformanceSummary() {
+    return {
+      analyze: perfStats.analyze.toFixed(2) + 'ms',
+      build: perfStats.build.toFixed(2) + 'ms',
+      render: perfStats.render.toFixed(2) + 'ms'
+    };
   }
   function readSettings() {
     var stored = storageGet(LS_SETTINGS, {});
@@ -168,6 +217,39 @@
     };
   }
 
+  /**
+   * Validates settings before use
+   * @param {Object} settings - Settings to validate
+   * @returns {Object} Validation result with ok flag and error messages
+   */
+  function validateSettings(settings) {
+    const errors = [];
+
+    // Validate temperature
+    if (typeof settings.temperature !== 'number' ||
+        settings.temperature < 0 ||
+        settings.temperature > 2) {
+      errors.push('Temperature must be between 0 and 2');
+    }
+
+    // Validate timeout
+    if (typeof settings.timeoutSec !== 'number' ||
+        settings.timeoutSec < 5 ||
+        settings.timeoutSec > 300) {
+      errors.push('Timeout must be between 5 and 300 seconds');
+    }
+
+    // Validate provider
+    if (!settings.provider || typeof settings.provider !== 'string') {
+      errors.push('Provider must be specified');
+    }
+
+    return {
+      ok: errors.length === 0,
+      errors
+    };
+  }
+
   /* ----------------------------------------------------------- live analysis */
   var analyzeTimer = null;
   function scheduleAnalyze() {
@@ -203,6 +285,8 @@
       parts.push('<span class="ok">nothing important is missing</span>');
     }
     els.diagnosis.innerHTML = parts.join(' &nbsp;\u2022&nbsp; ');
+
+    logger.debug('Analysis completed', { intent: analysis.intent.id, slots: slots, confidence: analysis.confidence });
   }
   function setMeter(value) {
     els.scoreInputValue.textContent = String(value);
@@ -374,96 +458,134 @@
   }
 
   async function enhance(useApi) {
-    var raw = els.input.value;
-    if (!raw.trim()) {
-      setStatus('Type something first - even five words is enough.', 'warn');
-      els.input.focus();
-      return;
-    }
-    if (state.busy) return;
-    if (state.dirty && !window.confirm('Replace your edited prompt with a newly generated result?')) return;
-    state.editedViews = {}; state.dirty = false;
-
-    var options = readOptions();
-    var localResult = PF.build(raw, options);
-    state.last = localResult;
-    state.lastApiText = '';
-    paintScores(localResult);
-    renderObjectiveVariants(localResult);
-    state.view = 'markdown';
-    syncTabs();
-    els.output.hidden = false;
-    els.checklistView.hidden = true;
-    showText(localResult.markdown, 'local engine \u00b7 ' + localResult.title.toLowerCase() + ' \u00b7 ' + localResult.markdown.length + ' characters');
-    pushHistory(raw, options);
-
-    if (!useApi || state.engine === 'local') {
-      setStatus(state.engine === 'local' ? 'Done locally - nothing left this browser.' : 'Done.', 'ok');
-      return;
-    }
-
-    var settings = readSettings();
-    var needsKey = PFAPI.PROVIDERS[settings.provider] && PFAPI.PROVIDERS[settings.provider].needsKey;
-    if (needsKey && !settings.apiKey) {
-      setStatus('Saved locally. To refine with an API, add your key in API settings.', 'warn');
-      toast('No API key saved for ' + PFAPI.PROVIDERS[settings.provider].label + '.', 'warn');
-      return;
-    }
-    /* Don't fire a request the local proxy is certain to refuse. */
-    if (settings.provider === 'proxy' && state.health && state.health.ok && state.health.keyConfigured === false) {
-      setStatus('Done locally. The proxy has no key yet: set PROMPT_FORGE_API_KEY and restart server.py to refine with an API.', 'warn');
-      return;
-    }
-
-    state.busy = true;
-    els.enhanceBtn.disabled = true;
-    els.enhanceBtn.querySelector('.btn-label').textContent = 'Refining\u2026';
-    setStatus('Sending to ' + (settings.provider === 'proxy' ? 'local proxy' : PFAPI.PROVIDERS[settings.provider].label) + '\u2026');
-    var started = Date.now();
-    state.abort = new AbortController();
-
     try {
-      var req = buildApiRequest(raw, options, localResult);
-      var apiText = await PFAPI.complete({
-        settings: settings, system: req.system, user: req.user,
-        timeoutMs: (settings.timeoutSec || 60) * 1000, signal: state.abort.signal
-      });
+      const raw = els.input.value;
+      if (!raw.trim()) {
+        setStatus('Type something first - even five words is enough.', 'warn');
+        els.input.focus();
+        return;
+      }
+      if (state.busy) return;
+      if (state.dirty && !window.confirm('Replace your edited prompt with a newly generated result?')) return;
+      state.editedViews = {}; state.dirty = false;
 
-      if (state.last !== localResult) return;
-      if (els.tgCritique.checked) {
-        els.enhanceBtn.querySelector('.btn-label').textContent = 'Auditing\u2026';
-        setStatus('Running the self-critique pass\u2026');
-        var audit = critiqueRequest(raw, apiText, options);
-        apiText = await PFAPI.complete({
-          settings: settings, system: audit.system, user: audit.user,
-          timeoutMs: (settings.timeoutSec || 60) * 1000, signal: state.abort.signal
-        });
+      const options = readOptions();
+      const localResult = PF.build(raw, options);
+      state.last = localResult;
+      state.lastApiText = '';
+      paintScores(localResult);
+      renderObjectiveVariants(localResult);
+      state.view = 'markdown';
+      syncTabs();
+      els.output.hidden = false;
+      els.checklistView.hidden = true;
+      showText(localResult.markdown, 'local engine \u00b7 ' + localResult.title.toLowerCase() + ' \u00b7 ' + localResult.markdown.length + ' characters');
+      pushHistory(raw, options);
+
+      if (!useApi || state.engine === 'local') {
+        setStatus(state.engine === 'local' ? 'Done locally - nothing left this browser.' : 'Done.', 'ok');
+        return;
       }
 
-      if (state.last !== localResult) return;
-      apiText = String(apiText || '').trim();
-      if (!apiText) throw new Error('The model returned an empty brief.');
+      const settings = readSettings();
+      const needsKey = PFAPI.PROVIDERS[settings.provider] && PFAPI.PROVIDERS[settings.provider].needsKey;
+      if (needsKey && !settings.apiKey) {
+        setStatus('Saved locally. To refine with an API, add your key in API settings.', 'warn');
+        toast('No API key saved for ' + PFAPI.PROVIDERS[settings.provider].label + '.', 'warn');
+        return;
+      }
+      /* Don't fire a request the local proxy is certain to refuse. */
+      if (settings.provider === 'proxy' && state.health && state.health.ok && state.health.keyConfigured === false) {
+        setStatus('Done locally. The proxy has no key yet: set PROMPT_FORGE_API_KEY and restart server.py to refine with an API.', 'warn');
+        return;
+      }
 
-      state.lastApiText = apiText;
-      if (state.dirty) { setStatus('Refinement finished. Your edited draft was kept; re-run to replace it.', 'warn'); return; }
-      if (state.view !== 'markdown') { paintResult(); setStatus('Refinement complete. Select Markdown to see it.', 'ok'); return; }
-      showText(apiText, 'refined by ' + settings.provider + ' \u00b7 ' + (settings.model || PFAPI.PROVIDERS[settings.provider].model) +
-        ' \u00b7 ' + ((Date.now() - started) / 1000).toFixed(1) + 's \u00b7 ' + apiText.length + ' characters');
-      var afterScore = PF.score(apiText);
-      state.last.scoreAfter = afterScore;
-      paintScores({ scoreBefore: localResult.scoreBefore, scoreAfter: afterScore });
-      setStatus('Refined with ' + PFAPI.PROVIDERS[settings.provider].label + '.', 'ok');
+      // Validate settings
+      const validation = validateSettings(settings);
+      if (!validation.ok) {
+        setStatus('Invalid settings: ' + validation.errors.join(', '), 'error');
+        return;
+      }
+
+      state.busy = true;
+      els.enhanceBtn.disabled = true;
+      els.enhanceBtn.querySelector('.btn-label').textContent = 'Refining\u2026';
+      setStatus('Sending to ' + (settings.provider === 'proxy' ? 'local proxy' : PFAPI.PROVIDERS[settings.provider].label) + '\u2026');
+      const started = Date.now();
+      state.abort = new AbortController();
+
+      try {
+        logger.info('Enhancement started', { inputLength: raw.length, provider: settings.provider });
+        const req = buildApiRequest(raw, options, localResult);
+        const startTime = performance.now();
+        let apiText = await PFAPI.complete({
+          settings: settings, system: req.system, user: req.user,
+          timeoutMs: (settings.timeoutSec || 60) * 1000, signal: state.abort.signal
+        });
+        logPerformance('build', performance.now() - startTime);
+
+        if (state.last !== localResult) return;
+        if (els.tgCritique.checked) {
+          els.enhanceBtn.querySelector('.btn-label').textContent = 'Auditing\u2026';
+          setStatus('Running the self-critique pass\u2026');
+          const critiqueStart = performance.now();
+          const audit = critiqueRequest(raw, apiText, options);
+          apiText = await PFAPI.complete({
+            settings: settings, system: audit.system, user: audit.user,
+            timeoutMs: (settings.timeoutSec || 60) * 1000, signal: state.abort.signal
+          });
+          logPerformance('critique', performance.now() - critiqueStart);
+        }
+
+        if (state.last !== localResult) return;
+        apiText = String(apiText || '').trim();
+        if (!apiText) throw new Error('The model returned an empty brief.');
+
+        state.lastApiText = apiText;
+        if (state.dirty) {
+          setStatus('Refinement finished. Your edited draft was kept; re-run to replace it.', 'warn');
+          return;
+        }
+        if (state.view !== 'markdown') {
+          paintResult();
+          setStatus('Refinement complete. Select Markdown to see it.', 'ok');
+          return;
+        }
+        const renderStart = performance.now();
+        showText(apiText, 'refined by ' + settings.provider + ' \u00b7 ' + (settings.model || PFAPI.PROVIDERS[settings.provider].model) +
+          ' \u00b7 ' + ((Date.now() - started) / 1000).toFixed(1) + 's \u00b7 ' + apiText.length + ' characters');
+        logPerformance('render', performance.now() - renderStart);
+
+        const afterScore = PF.score(apiText);
+        state.last.scoreAfter = afterScore;
+        paintScores({ scoreBefore: localResult.scoreBefore, scoreAfter: afterScore });
+        setStatus('Refined with ' + PFAPI.PROVIDERS[settings.provider].label + '.', 'ok');
+        logger.info('Enhancement completed successfully', {
+          provider: settings.provider,
+          model: settings.model,
+          duration: ((Date.now() - started) / 1000).toFixed(1) + 's',
+          inputLength: raw.length,
+          outputLength: apiText.length,
+          scoreBefore: localResult.scoreBefore,
+          scoreAfter: afterScore.value
+        });
+      } catch (error) {
+        if (state.last !== localResult) return;
+        const message = error && error.message ? error.message : String(error);
+        setStatus('API failed - the local draft above is still usable.', 'error');
+        toast(message, 'error');
+        logger.error('API refinement failed', error);
+        if (window.console && console.warn) console.warn('[Prompt Forge] API refinement failed:', error);
+      } finally {
+        state.busy = false;
+        state.abort = null;
+        els.enhanceBtn.disabled = false;
+        els.enhanceBtn.querySelector('.btn-label').textContent = 'Enhance prompt';
+      }
     } catch (error) {
-      if (state.last !== localResult) return;
-      var message = error && error.message ? error.message : String(error);
-      setStatus('API failed - the local draft above is still usable.', 'error');
-      toast(message, 'error');
-      if (window.console && console.warn) console.warn('[Prompt Forge] API refinement failed:', error);
-    } finally {
-      state.busy = false;
-      state.abort = null;
-      els.enhanceBtn.disabled = false;
-      els.enhanceBtn.querySelector('.btn-label').textContent = 'Enhance prompt';
+      logger.error('Enhancement error', error);
+      setStatus('An unexpected error occurred: ' + error.message, 'error');
+      if (window.console && console.error) console.error('[Prompt Forge] Unexpected error:', error);
     }
   }
 
@@ -812,14 +934,38 @@
     els.enhanceBtn.addEventListener('click', function () { enhance(state.engine !== 'local'); });
 
     document.addEventListener('keydown', function (event) {
+      // Ctrl/Cmd + Enter to enhance
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
         event.preventDefault();
         enhance(state.engine !== 'local');
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      }
+      // Ctrl/Cmd + K to search examples
+      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         els.exampleSearch.focus();
         els.exampleSearch.select();
-      } else if (event.key === 'Escape' && !els.sheet.hidden) {
+      }
+      // Ctrl/Cmd + S to save
+      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        saveSession();
+      }
+      // Ctrl/Cmd + E to export
+      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'e') {
+        event.preventDefault();
+        exportSession();
+      }
+      // Ctrl/Cmd + I to import
+      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'i') {
+        event.preventDefault();
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.json';
+        input.onchange = (e) => importSession(e.target.files[0]);
+        input.click();
+      }
+      // Escape to close sheet
+      else if (event.key === 'Escape' && !els.sheet.hidden) {
         closeSheet();
       }
     });
@@ -892,6 +1038,8 @@
       toast(ok ? 'Saved ' + name : 'Download blocked by the browser.', ok ? 'ok' : 'warn');
     });
     els.againBtn.addEventListener('click', function () { enhance(state.engine !== 'local'); });
+    if (els.saveSessionBtn) els.saveSessionBtn.addEventListener('click', saveSession);
+    if (els.exportSessionBtn) els.exportSessionBtn.addEventListener('click', exportSession);
 
     els.exampleSearch.addEventListener('input', function () {
       state.query = els.exampleSearch.value.trim();
@@ -1256,6 +1404,123 @@
     window.addEventListener('beforeunload', function () {
       if (state.abort) { try { state.abort.abort(); } catch (e) { /* ignore */ } }
     });
+  }
+
+  /* ========================================================== backup and restore */
+  const LS_SESSIONS = 'promptforge.sessions.v1';
+
+  function saveSession() {
+    try {
+      const session = {
+        timestamp: new Date().toISOString(),
+        input: els.input.value,
+        output: els.output.value,
+        settings: readSettings(),
+        slots: {
+          role: els.slotRole.value,
+          audience: els.slotAudience.value,
+          tone: els.slotTone.value,
+          length: els.slotLength.value,
+          format: els.slotFormat.value,
+          context: els.slotContext.value,
+          avoid: els.slotAvoid.value
+        }
+      };
+
+      const sessions = storageGet(LS_SESSIONS, []);
+      sessions.unshift(session);
+      if (sessions.length > 20) sessions.pop(); // Keep last 20
+
+      storageSet(LS_SESSIONS, sessions);
+      toast('Session saved', 'ok');
+      logger.info('Session saved', { inputLength: session.input.length });
+    } catch (error) {
+      logger.error('Failed to save session', error);
+      toast('Failed to save session', 'error');
+    }
+  }
+
+  function loadSession(index) {
+    try {
+      const sessions = storageGet(LS_SESSIONS, []);
+      if (sessions[index]) {
+        const session = sessions[index];
+        els.input.value = session.input;
+        els.output.value = session.output;
+
+        // Restore slots
+        if (session.slots.role) els.slotRole.value = session.slots.role;
+        if (session.slots.audience) els.slotAudience.value = session.slots.audience;
+        if (session.slots.tone) els.slotTone.value = session.slots.tone;
+        if (session.slots.length) els.slotLength.value = session.slots.length;
+        if (session.slots.format) els.slotFormat.value = session.slots.format;
+        if (session.slots.context) els.slotContext.value = session.slots.context;
+        if (session.slots.avoid) els.slotAvoid.value = session.slots.avoid;
+
+        runAnalyze();
+        showText(session.output, 'Loaded saved session from ' + new Date(session.timestamp).toLocaleString());
+        toast('Session loaded', 'ok');
+        logger.info('Session loaded', { index });
+      }
+    } catch (error) {
+      logger.error('Failed to load session', error);
+      toast('Failed to load session', 'error');
+    }
+  }
+
+  function exportSession() {
+    try {
+      const session = {
+        timestamp: new Date().toISOString(),
+        input: els.input.value,
+        output: els.output.value,
+        settings: readSettings()
+      };
+
+      const blob = new Blob([JSON.stringify(session, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'prompt-forge-session-' + slug(session.input.slice(0, 30)) + '-' + Date.now() + '.json';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast('Session exported', 'ok');
+      logger.info('Session exported');
+    } catch (error) {
+      logger.error('Failed to export session', error);
+      toast('Failed to export session', 'error');
+    }
+  }
+
+  function importSession(file) {
+    try {
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        try {
+          const session = JSON.parse(e.target.result);
+          els.input.value = session.input || '';
+          els.output.value = session.output || '';
+          if (session.settings) {
+            Object.keys(session.settings).forEach(key => {
+              if (els[key]) els[key].value = session.settings[key];
+            });
+          }
+          runAnalyze();
+          showText(session.output || '', 'Session imported');
+          toast('Session imported', 'ok');
+          logger.info('Session imported');
+        } catch (error) {
+          logger.error('Failed to parse session', error);
+          toast('Invalid session file', 'error');
+        }
+      };
+      reader.readAsText(file);
+    } catch (error) {
+      logger.error('Failed to import session', error);
+      toast('Failed to import session', 'error');
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

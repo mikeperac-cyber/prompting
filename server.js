@@ -36,6 +36,32 @@ function apiKey() {
   return process.env.PROMPT_FORGE_API_KEY || process.env.OPENAI_API_KEY || '';
 }
 
+/* Simple in-memory rate limiter for API endpoints.
+   Configurable via PROMPT_FORGE_RATE_MAX (default 60) and
+   PROMPT_FORGE_RATE_WINDOW (ms, default 60000). Set max to 0 to disable. */
+const RATE_MAX = parseInt(process.env.PROMPT_FORGE_RATE_MAX || '60', 10);
+const RATE_WINDOW = parseInt(process.env.PROMPT_FORGE_RATE_WINDOW || '60000', 10);
+const requestCounts = Object.create(null);
+
+function checkRateLimit(req, res) {
+  if (RATE_MAX <= 0) return true;
+  const ip = req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  let record = requestCounts[ip];
+  if (!record || now > record.resetTime) {
+    record = { count: 0, resetTime: now + RATE_WINDOW };
+    requestCounts[ip] = record;
+  }
+  record.count += 1;
+  if (record.count > RATE_MAX) {
+    const retryAfter = Math.ceil((record.resetTime - now) / 1000);
+    res.setHeader('Retry-After', String(retryAfter));
+    sendJson(res, 429, { ok: false, error: 'Too many requests. Try again in ' + retryAfter + 's.' });
+    return false;
+  }
+  return true;
+}
+
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -83,7 +109,10 @@ function serveStatic(req, res, rawPath) {
       'Content-Type': MIME[path.extname(target).toLowerCase()] || 'application/octet-stream',
       'Content-Length': data.length,
       'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff'
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'X-XSS-Protection': '1; mode=block',
+      'Referrer-Policy': 'strict-origin-when-cross-origin'
     });
     res.end(req.method === 'HEAD' ? undefined : data);
   });
@@ -197,21 +226,41 @@ const server = http.createServer(function (req, res) {
 
   if (pathname === '/api/health') {
     return sendJson(res, 200, {
-      ok: true, service: 'prompt-forge', keyConfigured: Boolean(apiKey()),
-      upstream: UPSTREAM_BASE, defaultModel: DEFAULT_MODEL
+      ok: true,
+      service: 'prompt-forge',
+      version: '1.0.0',
+      keyConfigured: Boolean(apiKey()),
+      upstream: UPSTREAM_BASE,
+      defaultModel: DEFAULT_MODEL,
+      uptime: process.uptime(),
+      memory: {
+        rss: process.memoryUsage().rss,
+        heapUsed: process.memoryUsage().heapUsed,
+        heapTotal: process.memoryUsage().heapTotal
+      },
+      timestamp: new Date().toISOString()
     });
   }
   if (pathname === '/api/evren') {
     if (req.method !== 'POST') return sendJson(res, 405, {error:'Use POST for /api/evren.'});
+    if (!checkRateLimit(req, res)) return;
     handleEvren(req, res);
     return;
   }
   if (pathname === '/api/enhance') {
     if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Use POST for /api/enhance.' });
+    if (!checkRateLimit(req, res)) return;
     handleEnhance(req, res);
     return;
   }
-  if (pathname.startsWith('/api/')) return sendJson(res, 404, { ok: false, error: 'Unknown endpoint.' });
+  if (pathname.startsWith('/api/')) {
+    /* Drain the request body before answering, otherwise a client still
+       sending bytes can see a connection reset instead of this 404. */
+    return readBody(req).then(
+      function () { return sendJson(res, 404, { ok: false, error: 'Unknown endpoint.' }); },
+      function () { return sendJson(res, 404, { ok: false, error: 'Unknown endpoint.' }); }
+    );
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
   serveStatic(req, res, req.url);
 });

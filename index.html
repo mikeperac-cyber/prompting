@@ -117,7 +117,7 @@
   <section class="pane pane-output" aria-labelledby="outputHeading">
     <div class="pane-head">
       <h2 id="outputHeading"><span class="step">3</span> Structured prompt</h2>
-      <div class="score-delta" id="scoreDelta" hidden></div>
+      <div class="score-delta" id="scoreDelta" aria-live="polite" hidden></div>
     </div>
 
     <div class="tabs" role="tablist" aria-label="Output format">
@@ -148,6 +148,8 @@
       <button type="button" class="btn" id="printChecklistBtn">Print / save QA as PDF</button>
       <button type="button" class="btn" id="downloadBtn">Download</button>
       <button type="button" class="btn" id="againBtn" title="Re-run the engine on the current input">Re-run</button>
+      <button type="button" class="btn" id="saveSessionBtn" title="Save current session to browser storage (Ctrl+S)">Save session</button>
+      <button type="button" class="btn" id="exportSessionBtn" title="Export session as JSON file (Ctrl+E)">Export</button>
       <span class="muted tiny" id="metaLine"></span>
     </div>
 
@@ -181,7 +183,7 @@
     <div class="chips" id="categoryChips"></div>
   </div>
   <div class="example-grid" id="exampleGrid"></div>
-  <p class="muted tiny" id="exampleCount"></p>
+  <p class="muted tiny" id="exampleCount" aria-live="polite"></p>
 </section>
 
 <footer class="footer">

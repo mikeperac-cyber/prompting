@@ -26,12 +26,15 @@ import os
 import posixpath
 import socket
 import sys
+import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+START_TIME = time.time()
 HTML_EXTENSIONS = {".html", ".js", ".css", ".json", ".svg", ".txt", ".map"}
 
 HOST = os.environ.get("PROMPT_FORGE_HOST", "127.0.0.1")
@@ -39,6 +42,11 @@ PORT = int(os.environ.get("PROMPT_FORGE_PORT", "8765"))
 UPSTREAM_BASE = os.environ.get("PROMPT_FORGE_BASE_URL", "https://api.openai.com/v1").rstrip("/")
 DEFAULT_MODEL = os.environ.get("PROMPT_FORGE_MODEL", "gpt-4o-mini")
 REQUEST_TIMEOUT = int(os.environ.get("PROMPT_FORGE_TIMEOUT", "90"))
+
+# Simple in-memory rate limiter. Set PROMPT_FORGE_RATE_MAX=0 to disable.
+RATE_MAX = int(os.environ.get("PROMPT_FORGE_RATE_MAX", "60"))
+RATE_WINDOW = int(os.environ.get("PROMPT_FORGE_RATE_WINDOW", "60"))
+REQUEST_COUNTS = {}
 
 
 def api_key():
@@ -99,6 +107,33 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Request body too large.")
         return self.rfile.read(length)
 
+    def check_rate_limit(self):
+        """Returns True if the request is allowed, sends 429 and returns False otherwise."""
+        if RATE_MAX <= 0:
+            return True
+        import threading
+        ip = self.client_address[0]
+        now = time.time()
+        with threading.Lock():
+            record = REQUEST_COUNTS.get(ip)
+            if not record or now > record[1]:
+                record = [0, now + RATE_WINDOW]
+                REQUEST_COUNTS[ip] = record
+            record[0] += 1
+            if record[0] > RATE_MAX:
+                retry_after = max(1, int(record[1] - now))
+                self.send_response(429)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Retry-After", str(retry_after))
+                body = json.dumps({"ok": False, "error": "Too many requests. Try again in %ds." % retry_after}).encode("utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(body)
+                return False
+        return True
+
     # ------------------------------------------------------------ static
     def resolve_static(self, url_path):
         """Map a URL path to a file inside HERE, refusing anything that escapes."""
@@ -120,9 +155,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {
                 "ok": True,
                 "service": "prompt-forge",
+                "version": "1.0.0",
                 "keyConfigured": bool(key),
                 "upstream": UPSTREAM_BASE,
                 "defaultModel": DEFAULT_MODEL,
+                "uptime": time.time() - START_TIME,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             })
 
         target = self.resolve_static(self.path)
@@ -141,6 +179,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-XSS-Protection", "1; mode=block")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
@@ -197,9 +238,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self.path.split("?", 1)[0] == "/api/evren":
+            if not self.check_rate_limit(): return
             return self.evren_proxy()
         if self.path.split("?", 1)[0] != "/api/enhance":
             return self.send_json(404, {"ok": False, "error": "Unknown endpoint. Use POST /api/enhance."})
+        if not self.check_rate_limit(): return
 
         try:
             payload = json.loads(self.read_body().decode("utf-8") or "{}")
