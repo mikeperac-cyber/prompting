@@ -6,7 +6,7 @@
   "scripts": {
     "serve": "node server.js",
     "test": "npm run test:node && npm run test:server",
-    "test:node": "node test/enhancer.test.js && node test/checklist.test.js && node test/guide.test.js && node test/dom.test.js && node test/prompt-quality.test.js && node test/visuals.test.js && node test/api-request.test.js && node test/editor.test.js && node test/objective.test.js && node test/api-storage.test.js && node test/api-config.test.js && node test/evren-proxy.test.js",
+    "test:node": "node test/enhancer.test.js && node test/checklist.test.js && node test/guide.test.js && node test/dom.test.js && node test/prompt-quality.test.js && node test/prompts.test.js && node test/visuals.test.js && node test/api-request.test.js && node test/editor.test.js && node test/objective.test.js && node test/api-storage.test.js && node test/api-config.test.js && node test/evren-proxy.test.js && node test/promptforge.test.js && node test/minimal-seed.test.js && node test/api-parity.test.js",
     "test:server": "python test/smoke_server.py python && python test/smoke_server.py node",
     "lint": "eslint js/*.js server.js test/*.js",
     "format": "prettier --write \"js/*.js\" \"test/*.js\" server.js",

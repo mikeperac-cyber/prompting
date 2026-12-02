@@ -141,7 +141,7 @@
         var hasFence = /```|<\//.test(text);
         var hasUrl = /https?:\/\//.test(text);
         var hasFile = /\.[a-z0-9]{2,4}\b/i.test(text);
-        var hasData = /[\{\[]/.test(text) && /[\}\]]/.test(text);
+        var hasData = /[{[]/.test(text) && /[}\]]/.test(text);
         var hasTable = /\|.*\|/.test(text);
         /* A reserved slot for the material counts as handled: {{PASTE_CSV}} or a
            labelled SOURCE section is the correct technique when the data is not

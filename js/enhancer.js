@@ -85,7 +85,7 @@
   }
 
   /* -------------------------------------------------------------- polishing */
-  const FILLER_HEAD = /^(hey|hi|hello|yo|ok|okay|so|please|pls|kindly|can you|could you|can u|could u|i want you to|i want to|i need you to|i need to|i need|i would like you to|would you|help me to|help me|let's|lets|make me|create me|write me|give me|need|want)\b[:,.\-]?\s*/i;
+  const FILLER_HEAD = /^(hey|hi|hello|yo|ok|okay|so|please|pls|kindly|can you|could you|can u|could u|i want you to|i want to|i need you to|i need to|i need|i would like you to|would you|help me to|help me|let's|lets|make me|create me|write me|give me|need|want)\b[:,.-]?\s*/i;
   const FILLER_TAIL = /\s*(thanks|thank you|thx|ty|pls|please|asap|cheers|appreciate it|much appreciated)\s*[.!]*\s*$/i;
 
   function polish(text) {
@@ -1168,6 +1168,33 @@
     return 'no strong signal - general template used';
   }
 
+  /* ---- minimal-seed ("a few words") optimization -----------------------
+     A user can drop in 1-3 words (a topic / noun phrase, e.g. "pasta recipe")
+     with no task verb. We can't invent facts, but we CAN turn that seed into a
+     complete, well-structured prompt template about/around/for it, honestly
+     marking unknowns as {{placeholders}}. Verbatim input is still preserved. */
+  var TASK_VERBS = [
+    'write','draft','create','build','make','fix','review','explain','summarise','summarize','translate',
+    'compare','plan','design','generate','list','outline','rewrite','edit','produce','give','tell','show',
+    'teach','help','find','decide','analyse','analyze','improve','convert','turn','craft','compose','develop',
+    'suggest','recommend','describe','summarise','summarize','summarise','condense','shorten','expand','name',
+    'email','code','implement','refactor','debug','answer','research','prepare','set','choose','pick','rate','score'
+  ];
+  function hasTaskVerb(text) {
+    var t = trimDot(String(text || '').replace(/^\s+/, '')).replace(/[.?!]\s*$/, '').trim();
+    if (!t) return false;
+    var first = t.split(/\s+/)[0].toLowerCase().replace(/[^a-z-]/g, '');
+    return TASK_VERBS.indexOf(first) > -1;
+  }
+  function isMinimalSeed(analysis, intent) {
+    var w = analysis.words || 0;
+    return w > 0 && w <= 3 && !analysis.isQuestion && !hasTaskVerb(analysis.cleaned || analysis.raw || '') && intent.id === 'general';
+  }
+  function topicScaffold(topic) {
+    var t = trimDot(cap(String(topic || '').trim()));
+    return 'Produce a complete, well-structured, accurate output about ' + t;
+  }
+
   /* Turn rough, conversational input into a clear objective statement.
      The verbatim input still lives in the 'original' section; this is what
      the model is actually asked to achieve. */
@@ -1212,7 +1239,7 @@
 
     /* Core action = first sentence of the cleaned task (imperative verb + object) */
     var firstSentence = String(task || '').split(/[.?!]/)[0].trim();
-    var coreVerb = firstSentence.replace(/^(ensure|build|create|write|make|polish|fix|review|summarise|translate|explain|decide|plan|deliver|draft|review|audit|check|evaluate|assess|condense|localize|localise)\s+/i, '').trim();
+    var coreVerb = firstSentence.replace(/^(ensure|build|create|write|make|produce|polish|fix|review|summarise|translate|explain|decide|plan|deliver|draft|review|audit|check|evaluate|assess|condense|localize|localise)\s+/i, '').trim();
     if (!coreVerb) coreVerb = firstSentence;
 
     /* 1. Broad - wider scope, context, audience, quality bar all stated */
@@ -1287,15 +1314,32 @@
       var selected = INTENTS.filter(function (entry) { return entry.id === opts.intentId; })[0];
       if (selected) { intent = selected; analysis.intent = selected; }
     }
-    var task = shorten(cap(objectiveTask(analysis.cleaned || normalize(rawText) || '') || 'the task described in the brief'), 260);
+    /* Minimal-seed optimization: few words, no task verb -> structure a complete prompt about the topic. */
+    var minimalSeed = isMinimalSeed(analysis, intent);
+    var topic = trimDot(analysis.cleaned || normalize(rawText) || '');
+    var task;
+    if (minimalSeed) {
+      task = shorten(topicScaffold(topic), 260);
+      /* a topic seed is the subject; don't demand the user paste source material */
+      analysis.missing = (analysis.missing || []).filter(function (m) { return m.slot !== 'the actual material'; });
+    } else {
+      task = shorten(cap(objectiveTask(analysis.cleaned || normalize(rawText) || '') || 'the task described in the brief'), 260);
+    }
     var objectiveVariantsList = objectiveVariants(rawText, analysis, task);
 
     var role = opts.role || intent.role;
+    /* domain-calibrated role for a bare topic seed (e.g. "tax advice" -> finance specialist) */
+    if (minimalSeed && !opts.role && analysis.domain) {
+      role = 'a ' + analysis.domain.label + ' specialist who is precise, careful, and clearly separates verified facts from assumptions';
+    }
     var audience = opts.audience || analysis.audience || '';
     var tone = opts.tone || analysis.tone || '';
 
     /* --- context ------------------------------------------------------- */
     var context = [];
+    if (minimalSeed) {
+      context.push('Only a brief seed was given; treat "' + topic + '" as the subject. Fill detail via the {{placeholders}} below or sensible clearly-labelled assumptions; never invent facts.');
+    }
     if (analysis.isQuestion) {
       context.push('This arrived as a question, so the answer must be an answer first and background second.');
     }
@@ -1337,6 +1381,10 @@
     });
 
     var requirements = ['Fulfil the request and preserve all specified facts, constraints and examples.', 'Use relevant details from the source; identify essential missing information without inventing it.'];
+    if (minimalSeed) {
+      requirements.push('Cover what a careful reader needs to know or do about ' + topic + '; organize it clearly; mark any assumption as an assumption.');
+      requirements.push('If the topic names something to produce (a recipe, plan, draft, code, schedule, ...), produce it; otherwise explain it well.');
+    }
     if (audience) requirements.push('Write for ' + audience + '.');
 
     var edgeCases = intent.guardrails.slice();
@@ -1364,7 +1412,9 @@
       role: [role + '.'],
       objective: [
         task.replace(/[.?!]$/, '') + '.',
-        'Deliver the requested outcome while respecting the supplied context and constraints.'
+        minimalSeed
+          ? 'Produce a well-structured result about/around/for this topic, clearly marking anything not supplied as a {{placeholder}} or a stated assumption.'
+          : 'Deliver the requested outcome while respecting the supplied context and constraints.'
       ],
       context: context,
       requirements: requirements,
@@ -1429,6 +1479,24 @@
 
   /* ------------------------------------------------------------ rendering */
   function numbered(list) { return list.map(function (line, i) { return (i + 1) + '. ' + line; }); }
+
+  /* Optional PromptForge 4-section layout layer (js/promptforge.js). */
+  function layoutModule() {
+    if (typeof globalThis !== 'undefined' && globalThis.PromptForgeLayout) return globalThis.PromptForgeLayout;
+    if (typeof require === 'function') { try { return require('./promptforge.js'); } catch (e) { return null; } }
+    return null;
+  }
+  /* spec aliases: targetModel/Target_Model, mode/Mode, toneOrFormat/Tone_or_Format */
+  function pickOpt(opts, names) {
+    opts = opts || {};
+    for (var i = 0; i < names.length; i++) {
+      if (opts[names[i]] !== undefined && opts[names[i]] !== null && String(opts[names[i]]).trim() !== '') return opts[names[i]];
+    }
+    return '';
+  }
+  var SPEC_TARGET = ['targetModel', 'Target_Model', 'target_model'];
+  var SPEC_MODE = ['mode', 'Mode'];
+  var SPEC_TONE = ['toneOrFormat', 'Tone_or_Format', 'tone_or_format'];
 
   function renderMarkdown(built) {
     var out = [];
@@ -1528,6 +1596,19 @@
     if (view === 'plaintext') return renderPlaintext(built);
     if (view === 'json') return JSON.stringify(toJsonObject(built), null, 2);
     if (view === 'messages') return JSON.stringify(toMessages(built), null, 2);
+    if (view === 'promptforge') {
+      var L = layoutModule();
+      if (!L || !L.renderPromptForge) return renderMarkdown(built);
+      var opts = built.options || {};
+      return L.renderPromptForge({
+        built: built,
+        analysis: built.analysis,
+        markdown: renderMarkdown(built),
+        targetModel: pickOpt(opts, SPEC_TARGET),
+        mode: pickOpt(opts, SPEC_MODE),
+        toneOrFormat: pickOpt(opts, SPEC_TONE)
+      });
+    }
     return renderMarkdown(built);
   }
 
@@ -1577,21 +1658,46 @@
   function build(rawText, options) {
     var built = buildPrompt(rawText, options);
     var view = (options && options.view) ? options.view : 'markdown';
-    var text = render(built, view);
+    /* compute shared renderings once, reuse everywhere (no re-rendering) */
+    var object = toJsonObject(built);
+    var markdown = renderMarkdown(built);
+    /* reuse `markdown` instead of re-rendering inside toMessages */
+    var messagePayload = { messages: [ { role: 'system', content: systemFor(built) }, { role: 'user', content: markdown } ] };
     var scoreBefore = score(normalize(rawText));
-    var scoreAfter = score(render(built, 'markdown') + ' ' + JSON.stringify(toJsonObject(built)));
+    var scoreAfter = score(markdown + ' ' + JSON.stringify(object));
+    /* PromptForge spec inputs: Target_Model / Mode / Tone_or_Format (+ aliases) */
+    var pfTarget = pickOpt(options, SPEC_TARGET);
+    var pfMode = pickOpt(options, SPEC_MODE);
+    var pfTone = pickOpt(options, SPEC_TONE);
+    var pfLayout = layoutModule();
+    var promptforge = (pfLayout && pfLayout.renderPromptForge) ? pfLayout.renderPromptForge({
+      built: built,
+      analysis: built.analysis,
+      markdown: markdown,
+      raw: String(rawText == null ? '' : rawText),
+      targetModel: pfTarget,
+      mode: pfMode,
+      toneOrFormat: pfTone,
+      scoreBefore: scoreBefore,
+      scoreAfter: scoreAfter
+    }) : '';
+    var text = (view === 'promptforge') ? promptforge : render(built, view);
     return {
       text: text,
-      markdown: render(built, 'markdown'),
+      markdown: markdown,
       plaintext: render(built, 'plaintext'),
-      json: render(built, 'json'),
-      messages: render(built, 'messages'),
-      object: toJsonObject(built),
-      messagePayload: toMessages(built),
+      json: JSON.stringify(object, null, 2),
+      messages: JSON.stringify(messagePayload, null, 2),
+      promptforge: promptforge,
+      object: object,
+      messagePayload: messagePayload,
       built: built,
       analysis: built.analysis,
       confidence: built.confidence,
       title: built.title,
+      targetModel: pfTarget,
+      mode: pfMode,
+      toneOrFormat: pfTone,
       scoreBefore: scoreBefore,
       scoreAfter: scoreAfter
     };
