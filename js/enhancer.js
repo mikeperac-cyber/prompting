@@ -85,7 +85,7 @@
   }
 
   /* -------------------------------------------------------------- polishing */
-  const FILLER_HEAD = /^(hey|hi|hello|yo|ok|okay|so|please|pls|kindly|can you|could you|can u|could u|i want you to|i want to|i need you to|i need to|i need|i would like you to|would you|help me to|help me|let's|lets|make me|create me|write me|give me|need|want)\b[:,.\-]?\s*/i;
+  const FILLER_HEAD = /^(hey|hi|hello|yo|ok|okay|so|please|pls|kindly|can you|could you|can u|could u|i want you to|i want to|i need you to|i need to|i need|i would like you to|would you|help me to|help me|let's|lets|make me|create me|write me|give me|need|want)\b[:,.-]?\s*/i;
   const FILLER_TAIL = /\s*(thanks|thank you|thx|ty|pls|please|asap|cheers|appreciate it|much appreciated)\s*[.!]*\s*$/i;
 
   function polish(text) {

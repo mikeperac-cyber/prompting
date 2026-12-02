@@ -12,7 +12,6 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const url = require('url');
 
 const HERE = __dirname;
 const HOST = process.env.PROMPT_FORGE_HOST || '127.0.0.1';
@@ -42,6 +41,7 @@ function apiKey() {
 const RATE_MAX = parseInt(process.env.PROMPT_FORGE_RATE_MAX || '60', 10);
 const RATE_WINDOW = parseInt(process.env.PROMPT_FORGE_RATE_WINDOW || '60000', 10);
 const requestCounts = Object.create(null);
+let lastRatePrune = 0;
 
 function checkRateLimit(req, res) {
   if (RATE_MAX <= 0) return true;
@@ -53,6 +53,14 @@ function checkRateLimit(req, res) {
     requestCounts[ip] = record;
   }
   record.count += 1;
+  /* Drop expired windows at most once per rate window, so a long-lived server
+     does not hold one entry per distinct client forever. */
+  if (RATE_WINDOW > 0 && now - lastRatePrune >= RATE_WINDOW) {
+    lastRatePrune = now;
+    for (const key of Object.keys(requestCounts)) {
+      if (now > requestCounts[key].resetTime) delete requestCounts[key];
+    }
+  }
   if (record.count > RATE_MAX) {
     const retryAfter = Math.ceil((record.resetTime - now) / 1000);
     res.setHeader('Retry-After', String(retryAfter));
@@ -70,6 +78,15 @@ function sendJson(res, status, payload) {
     'Cache-Control': 'no-store'
   });
   res.end(body);
+}
+
+/* Coercion mirrors server.py's coerce_float/coerce_int so both servers accept
+   exactly the same inputs instead of one raising where the other answers. */
+function temperatureOf(payload) {
+  return typeof payload.temperature === 'number' ? payload.temperature : 0.4;
+}
+function maxTokensOf(payload) {
+  return Number.isInteger(payload.max_tokens) && payload.max_tokens > 0 ? payload.max_tokens : 1600;
 }
 
 function readBody(req, limit) {
@@ -91,8 +108,31 @@ function readBody(req, limit) {
   });
 }
 
+/* Pathname of a request target, parsed with the WHATWG URL API instead of the
+   deprecated url.parse() (DEP0169 flags it as having security-relevant
+   parsing differences). It never throws on any target an HTTP client can
+   send, so no try/catch is needed. */
+function requestPathname(rawPath) {
+  try {
+    return new URL(rawPath, 'http://localhost').pathname || '/';
+  } catch (error) {
+    return '/';
+  }
+}
+
+/* Mirrors server.py's BAD_PERCENT_ESCAPE: a '%' not followed by two hex
+   digits. The WHATWG parser preserves such escapes verbatim in pathname. */
+const BAD_PERCENT_ESCAPE = /%(?![0-9A-Fa-f]{2})/;
+
 function resolveStatic(rawPath) {
-  let pathname = decodeURIComponent(url.parse(rawPath).pathname || '/');
+  let pathname;
+  try {
+    pathname = decodeURIComponent(requestPathname(rawPath));
+  } catch (error) {
+    /* A malformed percent-escape ("GET /%") must answer 400, never throw out
+       of the request handler - an uncaught URIError here exits the process. */
+    return { badRequest: true };
+  }
   if (pathname === '/') pathname = '/index.html';
   const target = path.normalize(path.join(HERE, pathname));
   if (target !== HERE && !target.startsWith(HERE + path.sep)) return null;
@@ -102,6 +142,9 @@ function resolveStatic(rawPath) {
 
 function serveStatic(req, res, rawPath) {
   const target = resolveStatic(rawPath);
+  if (target && target.badRequest) {
+    return sendJson(res, 400, { ok: false, error: 'Malformed URL encoding.' });
+  }
   if (!target) return sendJson(res, 404, { ok: false, error: 'Not found: ' + rawPath });
   fs.readFile(target, function (error, data) {
     if (error) return sendJson(res, 500, { ok: false, error: 'Could not read file: ' + error.message });
@@ -151,8 +194,8 @@ async function handleEnhance(req, res) {
       body: JSON.stringify({
         model: model,
         messages: messages,
-        temperature: typeof payload.temperature === 'number' ? payload.temperature : 0.4,
-        max_tokens: payload.max_tokens || 1600
+        temperature: temperatureOf(payload),
+        max_tokens: maxTokensOf(payload)
       })
     });
     const text = await upstream.text();
@@ -188,10 +231,10 @@ async function handleEvren(req, res) {
   const host = String(req.headers.host || '').toLowerCase();
   const allowed = ['localhost:' + port, '127.0.0.1:' + port, '[::1]:' + port];
   const remote = req.socket.remoteAddress;
-  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote) || !allowed.includes(host) || String(req.headers.origin || '').toLowerCase() !== 'http://' + host) return sendJson(res, 403, {error:'Evren proxy is available only to this local page.'});
-  if (!String(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) return sendJson(res, 415, {error:'Expected JSON.'});
+  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote) || !allowed.includes(host) || String(req.headers.origin || '').toLowerCase() !== 'http://' + host) return sendJson(res, 403, {ok:false, error:'Evren proxy is available only to this local page.'});
+  if (!String(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) return sendJson(res, 415, {ok:false, error:'Expected JSON.'});
   const key = String(req.headers['x-prompt-forge-key'] || '');
-  if (!key || key.length > 8192 || /[\r\n]/.test(key)) return sendJson(res, 400, {error:'Enter a valid Evren API key.'});
+  if (!key || key.length > 8192 || /[\r\n]/.test(key)) return sendJson(res, 400, {ok:false, error:'Enter a valid Evren API key.'});
   let payload, suffix, options;
   try {
     payload = JSON.parse((await readBody(req)) || '{}');
@@ -202,27 +245,37 @@ async function handleEvren(req, res) {
       const messages = [];
       if (payload.system) messages.push({role:'system', content:String(payload.system)});
       messages.push({role:'user', content:String(payload.user)});
-      options = {method:'POST', body:JSON.stringify({model:String(payload.model), messages:messages, temperature:typeof payload.temperature === 'number' ? payload.temperature : 0.4, max_tokens:payload.max_tokens || 1600})};
+      options = {method:'POST', body:JSON.stringify({model:String(payload.model), messages:messages, temperature:temperatureOf(payload), max_tokens:maxTokensOf(payload)})};
     } else throw new Error();
-  } catch (e) { return sendJson(res, 400, {error:'Invalid Evren request.'}); }
+  } catch (e) { return sendJson(res, 400, {ok:false, error:'Invalid Evren request.'}); }
   const controller = new AbortController();
   const timer = setTimeout(function () { controller.abort(); }, TIMEOUT_MS);
   try {
     options.headers = {Authorization:'Bearer ' + key, 'Content-Type':'application/json', Accept:'application/json'};
     options.signal = controller.signal; options.redirect = 'error';
     const upstream = await fetch('https://evren-llmapi.ssyz.org.tr/v1' + suffix, options);
-    if (!upstream.ok) return sendJson(res, upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502, {error:'Evren returned HTTP ' + upstream.status + '. Check the key, model, and service access.'});
+    if (!upstream.ok) return sendJson(res, upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502, {ok:false, error:'Evren returned HTTP ' + upstream.status + '. Check the key, model, and service access.'});
     const data = await upstream.json();
     if (payload.action === 'models' && Array.isArray(data.data)) return sendJson(res, 200, {data:data.data.filter(item => item && typeof item.id === 'string').map(item => ({id:item.id}))});
     const content = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
     if (typeof content !== 'string' || !content.trim()) throw new Error();
     return sendJson(res, 200, {choices:[{message:{content:content}}]});
-  } catch (e) { return sendJson(res, 502, {error:'Could not reach Evren or read its response.'}); }
+  } catch (e) { return sendJson(res, 502, {ok:false, error:'Could not reach Evren or read its response.'}); }
   finally { clearTimeout(timer); }
 }
 
 const server = http.createServer(function (req, res) {
-  const pathname = url.parse(req.url).pathname || '/';
+  const pathname = requestPathname(req.url);
+
+  /* A percent escape that is not two hex digits is a malformed request
+     target. Answer 400 before any routing - server.py applies the identical
+     check to the identical path portion so the two servers stay in step. */
+  if (BAD_PERCENT_ESCAPE.test(pathname)) {
+    return readBody(req).then(
+      function () { return sendJson(res, 400, { ok: false, error: 'Malformed URL encoding.' }); },
+      function () { return sendJson(res, 400, { ok: false, error: 'Malformed URL encoding.' }); }
+    );
+  }
 
   if (pathname === '/api/health') {
     return sendJson(res, 200, {
@@ -233,16 +286,17 @@ const server = http.createServer(function (req, res) {
       upstream: UPSTREAM_BASE,
       defaultModel: DEFAULT_MODEL,
       uptime: process.uptime(),
-      memory: {
-        rss: process.memoryUsage().rss,
-        heapUsed: process.memoryUsage().heapUsed,
-        heapTotal: process.memoryUsage().heapTotal
-      },
+      memory: (function () {
+        /* One snapshot: process.memoryUsage() walks every memory pool, so
+           calling it three times does the work three times. */
+        const usage = process.memoryUsage();
+        return { rss: usage.rss, heapUsed: usage.heapUsed, heapTotal: usage.heapTotal };
+      })(),
       timestamp: new Date().toISOString()
     });
   }
   if (pathname === '/api/evren') {
-    if (req.method !== 'POST') return sendJson(res, 405, {error:'Use POST for /api/evren.'});
+    if (req.method !== 'POST') return sendJson(res, 405, {ok:false, error:'Use POST for /api/evren.'});
     if (!checkRateLimit(req, res)) return;
     handleEvren(req, res);
     return;

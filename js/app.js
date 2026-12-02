@@ -32,7 +32,7 @@
     copyBtn: $('copyBtn'), downloadBtn: $('downloadBtn'), againBtn: $('againBtn'),
     saveSessionBtn: $('saveSessionBtn'), exportSessionBtn: $('exportSessionBtn'),
     randomBtn: $('randomBtn'), pasteBtn: $('pasteBtn'), clearBtn: $('clearBtn'), clearHistoryBtn: $('clearHistoryBtn'),
-    historyList: $('historyList'), exampleGrid: $('exampleGrid'), exampleSearch: $('exampleSearch'),
+    historyList: $('historyList'), savedList: $('savedList'), exampleGrid: $('exampleGrid'), exampleSearch: $('exampleSearch'),
     categoryChips: $('categoryChips'), exampleCount: $('exampleCount'), toasts: $('toasts'),
     apiProvider: $('apiProvider'), apiModel: $('apiModel'), apiModels: $('apiModels'), apiFindModels: $('apiFindModels'), apiBaseUrl: $('apiBaseUrl'), apiKey: $('apiKey'),
     keyNote: $('keyNote'), keySwitchBtn: $('keySwitchBtn'),
@@ -82,7 +82,7 @@
     return { engine: 'hybrid', provider: 'proxy', model: '', baseUrl: '', apiKey: '', temperature: 0.4, timeoutSec: 60, styleNote: '' };
   }
   function readProviderKeys() {
-    const keys = storageGet(LS_SETTINGS + '.keys', {});
+    let keys = storageGet(LS_SETTINGS + '.keys', {});
     if (!keys || typeof keys !== 'object' || Array.isArray(keys)) keys = {};
     const legacy = storageGet(LS_SETTINGS + '.key', '');
     if (legacy) {
@@ -100,7 +100,7 @@
     return keys;
   }
   function readProviderProfiles() {
-    const profiles = storageGet(LS_SETTINGS + '.providers', {});
+    let profiles = storageGet(LS_SETTINGS + '.providers', {});
     if (!profiles || typeof profiles !== 'object' || Array.isArray(profiles)) profiles = {};
     const saved = storageGet(LS_SETTINGS, {});
     if (saved && saved.provider && !profiles[saved.provider]) {
@@ -185,10 +185,12 @@
     els.status.textContent = message || '';
     els.status.className = 'status' + (kind ? ' status-' + kind : '');
   }
+  /* Hoisted: escapeHtml runs ~30x per rubric render, and a regex literal is
+     recompiled on every evaluation. */
+  var HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  var HTML_UNSAFE = /[&<>"']/g;
   function escapeHtml(text) {
-    return String(text).replace(/[&<>"']/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-    });
+    return String(text).replace(HTML_UNSAFE, function (c) { return HTML_ESCAPES[c]; });
   }
   function slug(text) {
     return String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'prompt';
@@ -252,12 +254,18 @@
 
   /* ----------------------------------------------------------- live analysis */
   var analyzeTimer = null;
+  /* Diagnosis, meter and rubric are all pure functions of the input text, so
+     re-running them for unchanged text costs three full passes plus an
+     innerHTML rebuild for nothing (and resets any <details> the user opened). */
+  var lastAnalyzedText = null;
   function scheduleAnalyze() {
     if (analyzeTimer) clearTimeout(analyzeTimer);
     analyzeTimer = setTimeout(runAnalyze, 220);
   }
   function runAnalyze() {
     var text = els.input.value;
+    if (text === lastAnalyzedText) return;
+    lastAnalyzedText = text;
     if (!text.trim()) {
       setMeter(0);
       els.diagnosis.innerHTML = 'Start typing &mdash; the engine detects intent, audience, format and what is missing.';
@@ -626,6 +634,32 @@
       if (index === 0) li.classList.add('is-new');
     });
   }
+  function renderSaved() {
+    if (!els.savedList) return;
+    var sessions = storageGet(LS_SESSIONS, []);
+    if (!Array.isArray(sessions) || !sessions.length) {
+      els.savedList.innerHTML = '<li class="muted tiny">Nothing saved yet. Use Save session to keep the current prompt and output.</li>';
+      return;
+    }
+    els.savedList.innerHTML = '';
+    sessions.forEach(function (session, index) {
+      var li = document.createElement('li');
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'history-item';
+      var label = String(session.input || '').trim() || '(empty prompt)';
+      button.textContent = label.length > 78 ? label.slice(0, 78) + '\u2026' : label;
+      button.title = 'Saved ' + new Date(session.timestamp).toLocaleString() + ' - click to restore';
+      button.addEventListener('click', function () {
+        if (state.dirty && !window.confirm('Replace your edited prompt with this saved session?')) return;
+        state.dirty = false;
+        loadSession(index);
+      });
+      li.appendChild(button);
+      els.savedList.appendChild(li);
+    });
+  }
+
   function applyOptions(options) {
     els.visualMode.value = options.visualMode || 'auto';
     if (options.intentId !== undefined) { els.templateSelect.value = options.intentId; els.preferTemplate.checked = !!options.intentId; }
@@ -778,15 +812,19 @@
     toast('Switched to ' + PFAPI.PROVIDERS[target].label +
       '. Paste the key, then press Save settings.', 'ok');
   }
-  function fillSettingsForm() {
-    var settings = readSettings();
-    els.apiProvider.value = settings.provider;
-    els.apiModel.value = settings.model || '';
-    els.apiBaseUrl.value = settings.baseUrl || '';
-    els.apiKey.value = settings.apiKey || '';
-    els.apiTemp.value = String(settings.temperature);
-    els.apiTimeout.value = String(settings.timeoutSec);
-    els.apiStyleNote.value = settings.styleNote || '';
+  function fillSettingsForm(settings) {
+    var value = settings || readSettings();
+    els.apiProvider.value = value.provider;
+    els.apiModel.value = value.model || '';
+    els.apiBaseUrl.value = value.baseUrl || '';
+    els.apiKey.value = value.apiKey || '';
+    els.apiTemp.value = String(value.temperature);
+    els.apiTimeout.value = String(value.timeoutSec);
+    els.apiStyleNote.value = value.styleNote || '';
+    if (value.engine) {
+      state.engine = value.engine;
+      els.engineMode.value = value.engine;
+    }
     syncProviderFields();
   }
   function collectSettings() {
@@ -1275,28 +1313,39 @@
   }
   function pad(text, width) {
     var s = String(text);
-    while (s.length < width) s += ' ';
-    return s;
+    return s.length >= width ? s : s + ' '.repeat(width - s.length);
   }
 
+  var lastChecklistKey = null;
   function renderLiveChecklist(text) {
     if (!RUBRIC || !els.rubricLive) return;
     var trimmed = String(text || '').trim();
     if (!trimmed) {
+      lastChecklistKey = null;
       els.rubricLive.innerHTML = '<p class="muted tiny">Type something and the rubric grades it here against all 14 criteria.</p>';
       if (els.rubricScoreBadge) els.rubricScoreBadge.textContent = '';
       return;
     }
+    var showItems = els.rubricPanel && els.rubricPanel.open;
+    /* Key on the text *and* the panel state: the panel's toggle handler calls
+       this directly, and rewriting identical markup would close every
+       <details> the user has opened. */
+    var key = trimmed + '\u0000' + (showItems ? '1' : '0');
+    if (key === lastChecklistKey) return;
     var report = RUBRIC.evaluate(trimmed);
+    lastChecklistKey = key;
     if (els.rubricScoreBadge) els.rubricScoreBadge.textContent = report.value + '/100 ' + report.grade.label.toLowerCase();
-    els.rubricLive.innerHTML = rubricMarkup(report, { showItems: els.rubricPanel && els.rubricPanel.open });
+    els.rubricLive.innerHTML = rubricMarkup(report, { showItems: showItems });
   }
 
   /* ========================================================= guide rendering */
   function findPlaybook(id) {
-    var found = null;
-    if (GUIDE) GUIDE.playbooks.forEach(function (p) { if (p.id === id) found = p; });
-    return found;
+    if (!GUIDE) return null;
+    var playbooks = GUIDE.playbooks;
+    for (var i = 0; i < playbooks.length; i++) {
+      if (playbooks[i].id === id) return playbooks[i];
+    }
+    return null;
   }
   function codeBlock(text, copyId) {
     var html = '<div class="codeblock">';
@@ -1395,6 +1444,7 @@
     renderChips();
     renderExamples();
     renderHistory();
+    renderSaved();
     fillSettingsForm();
     setDetail('standard');
     syncTabs();
@@ -1424,7 +1474,8 @@
           format: els.slotFormat.value,
           context: els.slotContext.value,
           avoid: els.slotAvoid.value
-        }
+        },
+        options: readOptions()
       };
 
       const sessions = storageGet(LS_SESSIONS, []);
@@ -1432,6 +1483,7 @@
       if (sessions.length > 20) sessions.pop(); // Keep last 20
 
       storageSet(LS_SESSIONS, sessions);
+      renderSaved();
       toast('Session saved', 'ok');
       logger.info('Session saved', { inputLength: session.input.length });
     } catch (error) {
@@ -1443,25 +1495,28 @@
   function loadSession(index) {
     try {
       const sessions = storageGet(LS_SESSIONS, []);
-      if (sessions[index]) {
-        const session = sessions[index];
-        els.input.value = session.input;
-        els.output.value = session.output;
+      const session = sessions[index];
+      if (!session) return;
+      els.input.value = session.input || '';
+      els.output.value = session.output || '';
 
-        // Restore slots
-        if (session.slots.role) els.slotRole.value = session.slots.role;
-        if (session.slots.audience) els.slotAudience.value = session.slots.audience;
-        if (session.slots.tone) els.slotTone.value = session.slots.tone;
-        if (session.slots.length) els.slotLength.value = session.slots.length;
-        if (session.slots.format) els.slotFormat.value = session.slots.format;
-        if (session.slots.context) els.slotContext.value = session.slots.context;
-        if (session.slots.avoid) els.slotAvoid.value = session.slots.avoid;
+      // Restore slots. Older saves may not carry every field, so each is
+      // optional - a missing key must not abort the whole restore.
+      const slots = session.slots || {};
+      if (slots.role) els.slotRole.value = slots.role;
+      if (slots.audience) els.slotAudience.value = slots.audience;
+      if (slots.tone) els.slotTone.value = slots.tone;
+      if (slots.length) els.slotLength.value = slots.length;
+      if (slots.format) els.slotFormat.value = slots.format;
+      if (slots.context) els.slotContext.value = slots.context;
+      if (slots.avoid) els.slotAvoid.value = slots.avoid;
+      // Toggles, visual mode and detail level are not part of `slots`.
+      if (session.options) applyOptions(session.options);
 
-        runAnalyze();
-        showText(session.output, 'Loaded saved session from ' + new Date(session.timestamp).toLocaleString());
-        toast('Session loaded', 'ok');
-        logger.info('Session loaded', { index });
-      }
+      runAnalyze();
+      showText(session.output || '', 'Loaded saved session from ' + new Date(session.timestamp).toLocaleString());
+      toast('Session loaded', 'ok');
+      logger.info('Session loaded', { index });
     } catch (error) {
       logger.error('Failed to load session', error);
       toast('Failed to load session', 'error');
@@ -1474,7 +1529,17 @@
         timestamp: new Date().toISOString(),
         input: els.input.value,
         output: els.output.value,
-        settings: readSettings()
+        settings: readSettings(),
+        slots: {
+          role: els.slotRole.value,
+          audience: els.slotAudience.value,
+          tone: els.slotTone.value,
+          length: els.slotLength.value,
+          format: els.slotFormat.value,
+          context: els.slotContext.value,
+          avoid: els.slotAvoid.value
+        },
+        options: readOptions()
       };
 
       const blob = new Blob([JSON.stringify(session, null, 2)], { type: 'application/json' });
@@ -1502,10 +1567,32 @@
           const session = JSON.parse(e.target.result);
           els.input.value = session.input || '';
           els.output.value = session.output || '';
-          if (session.settings) {
-            Object.keys(session.settings).forEach(key => {
-              if (els[key]) els[key].value = session.settings[key];
+          if (session.slots) {
+            const slots = session.slots;
+            if (slots.role) els.slotRole.value = slots.role;
+            if (slots.audience) els.slotAudience.value = slots.audience;
+            if (slots.tone) els.slotTone.value = slots.tone;
+            if (slots.length) els.slotLength.value = slots.length;
+            if (slots.format) els.slotFormat.value = slots.format;
+            if (slots.context) els.slotContext.value = slots.context;
+            if (slots.avoid) els.slotAvoid.value = slots.avoid;
+          }
+          if (session.options) applyOptions(session.options);
+          if (session.settings && typeof session.settings === 'object') {
+            /* Exported settings use logical names (provider, timeoutSec,
+               temperature) that do not match any element id, so they are
+               merged onto the stored settings and pushed into the form as a
+               set - never written through els[key]. */
+            const merged = readSettings();
+            Object.keys(defaultSettings()).forEach(function (key) {
+              if (session.settings[key] !== undefined && session.settings[key] !== null) {
+                merged[key] = session.settings[key];
+              }
             });
+            fillSettingsForm(merged);
+            if (!writeSettings(merged)) {
+              toast('Session imported, but its settings could not be saved in this browser.', 'error');
+            }
           }
           runAnalyze();
           showText(session.output || '', 'Session imported');

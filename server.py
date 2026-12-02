@@ -24,8 +24,10 @@ import json
 import mimetypes
 import os
 import posixpath
+import re
 import socket
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -47,10 +49,42 @@ REQUEST_TIMEOUT = int(os.environ.get("PROMPT_FORGE_TIMEOUT", "90"))
 RATE_MAX = int(os.environ.get("PROMPT_FORGE_RATE_MAX", "60"))
 RATE_WINDOW = int(os.environ.get("PROMPT_FORGE_RATE_WINDOW", "60"))
 REQUEST_COUNTS = {}
+# One process-wide lock. ThreadingHTTPServer runs a thread per connection, so a
+# Lock() created inside check_rate_limit would guard nothing at all.
+RATE_LOCK = threading.Lock()
+_LAST_PRUNE = [0.0]
 
 
 def api_key():
     return os.environ.get("PROMPT_FORGE_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
+
+
+def coerce_float(value, default):
+    """Accept only a real JSON number. bool/str/null/missing all fall back to
+    `default`, exactly as server.js does with `typeof x === 'number'`."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return float(value)
+
+
+def coerce_int(value, default):
+    """Accept only a positive JSON integer, mirroring server.js
+    `Number.isInteger(x) && x > 0`."""
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return default
+    return value
+
+
+# A percent escape that is not two hex digits. urllib.parse.unquote() passes
+# these through as literal characters, where server.js's decodeURIComponent()
+# throws - so without this check the two servers disagree about "GET /%".
+BAD_PERCENT_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+
+
+def path_only(request_target):
+    """Path portion of a request target: no query string, no fragment - the
+    same value the WHATWG URL API yields as `pathname` in server.js."""
+    return request_target.split("?", 1)[0].split("#", 1)[0]
 
 
 def port_busy(host, port):
@@ -86,15 +120,42 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write("[pf] %s - %s\n" % (self.address_string(), fmt % args))
 
-    def send_json(self, status, payload):
+    def send_json(self, status, payload, extra_headers=None):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
+        # drain_body() may have marked this connection unusable; tell the
+        # client instead of letting it reuse a socket full of leftover bytes.
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+
+    def drain_body(self, cap=1_500_000):
+        """Consume and discard an unread request body. protocol_version is
+        HTTP/1.1, so answering over unread bytes corrupts the next request
+        parsed on this connection (the same reason server.js drains before it
+        answers 404). If more than `cap` bytes are declared, stop reading and
+        mark the connection for close instead of draining without bound."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            return
+        remaining = min(length, cap)
+        while remaining > 0:
+            chunk = self.rfile.read(min(remaining, 65536))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+        if length > cap:
+            self.close_connection = True
 
     def read_body(self, limit=1_500_000):
         try:
@@ -104,6 +165,9 @@ class Handler(BaseHTTPRequestHandler):
         if length <= 0:
             return b""
         if length > limit:
+            # Consume what we can before refusing, otherwise the unread bytes
+            # corrupt the next request on this keep-alive connection.
+            self.drain_body(limit)
             raise ValueError("Request body too large.")
         return self.rfile.read(length)
 
@@ -111,10 +175,13 @@ class Handler(BaseHTTPRequestHandler):
         """Returns True if the request is allowed, sends 429 and returns False otherwise."""
         if RATE_MAX <= 0:
             return True
-        import threading
         ip = self.client_address[0]
         now = time.time()
-        with threading.Lock():
+        retry_after = 0
+        # The lock is shared across every handler thread. Holding it only for
+        # the bookkeeping (not the socket write) keeps the counter correct
+        # without serialising responses.
+        with RATE_LOCK:
             record = REQUEST_COUNTS.get(ip)
             if not record or now > record[1]:
                 record = [0, now + RATE_WINDOW]
@@ -122,16 +189,22 @@ class Handler(BaseHTTPRequestHandler):
             record[0] += 1
             if record[0] > RATE_MAX:
                 retry_after = max(1, int(record[1] - now))
-                self.send_response(429)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Retry-After", str(retry_after))
-                body = json.dumps({"ok": False, "error": "Too many requests. Try again in %ds." % retry_after}).encode("utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                if self.command != "HEAD":
-                    self.wfile.write(body)
-                return False
+            # Drop expired windows at most once per rate window, so a long-lived
+            # server does not hold one entry per distinct client forever.
+            if now - _LAST_PRUNE[0] >= RATE_WINDOW:
+                _LAST_PRUNE[0] = now
+                for stale in [key for key, rec in REQUEST_COUNTS.items() if now > rec[1]]:
+                    del REQUEST_COUNTS[stale]
+        if retry_after:
+            # The body has not been read yet; drain it or the next request on
+            # this keep-alive connection is parsed from leftover bytes.
+            self.drain_body()
+            self.send_json(
+                429,
+                {"ok": False, "error": "Too many requests. Try again in %ds." % retry_after},
+                extra_headers={"Retry-After": str(retry_after)},
+            )
+            return False
         return True
 
     # ------------------------------------------------------------ static
@@ -150,6 +223,9 @@ class Handler(BaseHTTPRequestHandler):
         return target if os.path.isfile(target) else None
 
     def do_GET(self):
+        if BAD_PERCENT_ESCAPE.search(path_only(self.path)):
+            self.drain_body()
+            return self.send_json(400, {"ok": False, "error": "Malformed URL encoding."})
         if self.path.startswith("/api/health"):
             key = api_key()
             return self.send_json(200, {
@@ -165,6 +241,7 @@ class Handler(BaseHTTPRequestHandler):
 
         target = self.resolve_static(self.path)
         if not target:
+            self.drain_body()
             return self.send_json(404, {"ok": False, "error": "Not found: %s" % self.path})
 
         try:
@@ -215,7 +292,7 @@ class Handler(BaseHTTPRequestHandler):
                 messages = []
                 if payload.get('system'): messages.append({'role':'system', 'content':str(payload['system'])})
                 messages.append({'role':'user', 'content':user})
-                body = json.dumps({'model':model, 'messages':messages, 'temperature':float(payload.get('temperature', 0.4)), 'max_tokens':int(payload.get('max_tokens') or 1600)}).encode('utf-8')
+                body = json.dumps({'model':model, 'messages':messages, 'temperature':coerce_float(payload.get('temperature', 0.4), 0.4), 'max_tokens':coerce_int(payload.get('max_tokens'), 1600)}).encode('utf-8')
                 suffix, method = '/chat/completions', 'POST'
             else: raise ValueError('Unknown action.')
         except (ValueError, TypeError, UnicodeDecodeError):
@@ -237,10 +314,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(502, {'error':'Could not reach Evren or read its response.'})
 
     def do_POST(self):
+        if BAD_PERCENT_ESCAPE.search(path_only(self.path)):
+            self.drain_body()
+            return self.send_json(400, {"ok": False, "error": "Malformed URL encoding."})
         if self.path.split("?", 1)[0] == "/api/evren":
             if not self.check_rate_limit(): return
             return self.evren_proxy()
         if self.path.split("?", 1)[0] != "/api/enhance":
+            self.drain_body()
             return self.send_json(404, {"ok": False, "error": "Unknown endpoint. Use POST /api/enhance."})
         if not self.check_rate_limit(): return
 
@@ -268,8 +349,8 @@ class Handler(BaseHTTPRequestHandler):
         body = {
             "model": model,
             "messages": [],
-            "temperature": float(payload.get("temperature", 0.4)),
-            "max_tokens": int(payload.get("max_tokens") or 1600),
+            "temperature": coerce_float(payload.get("temperature", 0.4), 0.4),
+            "max_tokens": coerce_int(payload.get("max_tokens"), 1600),
         }
         system_prompt = str(payload.get("system") or "").strip()
         if system_prompt:

@@ -60,10 +60,10 @@ def get(path):
         return 0, "", str(error).encode("utf-8")
 
 
-def post(path, payload):
+def post(path, payload, base=None):
     body = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
     request = urllib.request.Request(
-        BASE + path, data=body, method="POST",
+        (base or BASE) + path, data=body, method="POST",
         headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
@@ -151,6 +151,19 @@ def main():
         status, _ctype, _body = get("/js/../server.py")
         check("normalised traversal stays inside the project", status in (200, 404), str(status))
 
+        # Regression: an uncaught URIError here used to exit the whole process
+        # (node) or answer 404 instead of 400 (python) - the servers must agree.
+        status, ctype, body = get("/%")
+        check("malformed percent-escape returns 400", status == 400, str(status))
+        check("malformed percent-escape answers JSON with ok",
+              "json" in ctype and b'"ok"' in body, "%s %s" % (ctype, body[:80]))
+        status, _ctype, _body = get("/%E0%A4%A")
+        check("truncated UTF-8 escape returns 400", status == 400, str(status))
+        status, ctype, body = get("/api/health")
+        alive = json.loads(body.decode()) if status == 200 else {}
+        check("server survives a malformed request target",
+              status == 200 and alive.get("service") == "prompt-forge", "%s %s" % (status, body[:80]))
+
         print("\napi")
         status, _ctype, body = get("/api/health")
         health = json.loads(body.decode())
@@ -168,6 +181,23 @@ def main():
               status == 503 and "key" in json.dumps(payload).lower(), "%s %s" % (status, payload))
         status, payload = post("/api/nope", {"user": "x"})
         check("unknown endpoint returns 404", status == 404, str(status))
+
+        # Regression: these used to raise inside the handler (python: an
+        # uncaught ValueError traceback + dead socket; node: NaN reaching the
+        # upstream). Both must answer clean JSON and stay alive.
+        for label, body in [
+            ("string temperature", {"user": "x", "temperature": "not-a-number"}),
+            ("null temperature", {"user": "x", "temperature": None}),
+            ("string max_tokens", {"user": "x", "max_tokens": "abc"}),
+            ("zero max_tokens", {"user": "x", "max_tokens": 0}),
+        ]:
+            status, payload = post("/api/enhance", body)
+            check("%s answered with JSON, not a crash" % label,
+                  status in (400, 502, 503) and isinstance(payload, dict)
+                  and "ok" in payload, "%s %s" % (status, payload))
+
+        status, _ctype, _body = get("/api/health")
+        check("server survives bad coercion inputs", status == 200, str(status))
 
         print("\n" + "-" * 56)
         print("  %d passed, %d failed" % (passed, failed))
