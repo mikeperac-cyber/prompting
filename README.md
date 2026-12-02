@@ -184,6 +184,7 @@ messages** (system + user pair as JSON).
 index.html              page structure
 assets/styles.css       light-first design tokens + dark theme, no framework
 js/enhancer.js          local engine: intents, domains, slots, scoring, render
+js/promptforge.js       PromptForge 4-section layout + Target_Model/Mode adaptation
 js/visuals.js           conservative Mermaid and JSON templates
 js/checklist.js         14-criterion rubric that grades any text 0-100
 js/guide.js             8 rules + 18 playbooks of prompt-writing instruction
@@ -357,6 +358,63 @@ prompt anywhere else.
 - The API refine pass returns prose, so after refining it the JSON / plain-text
   / messages tabs rebuild from the local structure. Press **Re-run** for the
   local draft.
+
+## Few words in, structured prompt out
+
+Type **1-3 words** (a topic / noun phrase, e.g. `pasta recipe`, `tax advice`,
+`weekend trip`) with no task verb. The engine recognizes a **minimal seed** and
+builds a complete, well-structured prompt **about / around / for** it, instead
+of emitting a bare `**Task:** Pasta recipe.`:
+
+- imperative objective: `Produce a complete, well-structured, accurate output about <topic>` + about/around/for coverage;
+- honest scaffolding: unknowns become `{{placeholders}}` or stated assumptions, **nothing invented**; verbatim input kept in `# Original request`;
+- a bare topic seed is treated as the subject, so it no longer wrongly demands you "paste the actual material";
+- domain-calibrated role + one safety guardrail when the topic maps to a known domain (e.g. `tax advice` → finance);
+- "if the topic names something to produce (a recipe, plan, draft, code…), produce it; otherwise explain it well".
+
+Not triggered for verb-led asks (`write pasta recipe`), questions, or longer
+briefs; user slots still override. (Honest limit: with only a few words the
+engine adds *structure*, not *your* specifics — those stay `{{placeholders}}`.)
+
+## PromptForge mode
+
+The **PromptForge** output tab renders your generated prompt in the PromptForge
+4-section contract (and `PF.build(raw, opts).promptforge` /
+`PF.render(built, 'promptforge')` return the same string):
+
+1. **Diagnostic Breakdown** - 2-3 bullets on what was missing in the original and what was fixed.
+2. **Enhanced Prompt** - the complete, copy-paste-ready engineered prompt in a ` ```markdown ` block.
+3. **Variables and Placeholders** - every `{{...}}` you must fill, listed.
+4. **Quality and Verification** - self-checks plus advisory rubric score.
+
+*(Your original spec was truncated after section 2; sections 3-4 are inferred as
+"Variables and Placeholders" / "Quality and Verification". Rename the
+`SECTION_TITLES` constants in `js/promptforge.js`.)*
+
+**Target_Model** (`targetModel`, alias `Target_Model`) - `general` · `claude` ·
+`gpt` · `gemini` · `reasoning` · `local`. Model-family adaptation:
+Claude → XML boundaries (`<context>`, `<instructions>`, `<rules>`,
+`<constraints>`, `<output_format>`, `<examples>`); GPT/Gemini → structured
+Markdown + explicit formatting contract; reasoning/o-series → strip artificial
+"think step by step", keep clear goal + hard constraints + exact output schema;
+local/small → ultra-explicit linear + 1-shot skeleton. The same signals are sent
+to the API model in `buildEnhanceRequest`.
+
+**Mode** (`mode`, alias `Mode`) - `quick_polish` · `deep_architect` (default) ·
+`coding_agentic` · `creative` · `analytical`, mapping to the spec's Quick
+Polish / Deep Architect / Coding-Agentic / Creative / Analytical. Deep
+Architect adds a self-critique loop; Coding/Agentic adds verification +
+no-invented-APIs; Creative adds voice/rhythm + anti-cliché; Analytical separates
+evidence from assumption + strict schema.
+
+**Tone_or_Format** (`toneOrFormat`, alias `Tone_or_Format`) - optional
+free-text tone/format preference folded into Tone and Output format.
+
+In API modes, `META_MODEL_SYSTEM` and `STRUCTURE_SPEC` (previously exported
+unused) are now wired into `buildEnhanceRequest`, and `Target_Model` / `Mode` /
+`Tone_or_Format` are passed through. The app-level 4-section view is always
+rebuilt from the local engine, so it stays deterministic even when API refine
+returns prose.
 
 ## Templates and Prompt QA
 

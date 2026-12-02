@@ -24,6 +24,7 @@
     diagnosis: $('diagnosis'), enhanceBtn: $('enhanceBtn'), status: $('status'),
     slotRole: $('slotRole'), slotAudience: $('slotAudience'), slotTone: $('slotTone'),
     slotLength: $('slotLength'), slotFormat: $('slotFormat'), slotContext: $('slotContext'), slotAvoid: $('slotAvoid'),
+    targetModel: $('targetModel'), mode: $('mode'), toneOrFormat: $('toneOrFormat'),
     tgExamples: $('tgExamples'), tgMethod: $('tgMethod'), tgEdge: $('tgEdge'),
     tgChecklist: $('tgChecklist'), tgOriginal: $('tgOriginal'), tgCritique: $('tgCritique'),
     output: $('output'), scoreDelta: $('scoreDelta'), metaLine: $('metaLine'),
@@ -215,7 +216,11 @@
       includeChecklist: els.tgChecklist.checked,
       includeOriginal: els.tgOriginal.checked,
       askBeforeAnswering: true,
-      styleNote: readSettings().styleNote || ''
+      styleNote: readSettings().styleNote || '',
+      /* PromptForge spec inputs */
+      targetModel: els.targetModel ? els.targetModel.value : 'general',
+      mode: els.mode ? els.mode.value : 'deep_architect',
+      toneOrFormat: els.toneOrFormat ? els.toneOrFormat.value.trim() : ''
     };
   }
 
@@ -313,6 +318,7 @@
     if (view === 'plaintext') return result.plaintext;
     if (view === 'json') return result.json;
     if (view === 'messages') return result.messages;
+    if (view === 'promptforge') return result.promptforge || result.markdown;
     return result.markdown;
   }
   function paintResult() {

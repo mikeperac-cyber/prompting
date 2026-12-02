@@ -61,6 +61,26 @@
     <label class="field-inline" for="visualMode"><span>Visuals and schemas</span>
       <select id="visualMode"><option value="auto">Auto</option><option value="none">None</option><option value="diagram">Diagram</option><option value="schema">Schema</option><option value="both">Both</option></select>
     </label>
+    <label class="field-inline" for="targetModel"><span>Target model</span>
+      <select id="targetModel">
+        <option value="general">General</option>
+        <option value="claude">Claude</option>
+        <option value="gpt">GPT (OpenAI)</option>
+        <option value="gemini">Gemini</option>
+        <option value="reasoning">Reasoning / o-series</option>
+        <option value="local">Local / Open-Source</option>
+      </select>
+    </label>
+    <label class="field-inline" for="mode"><span>Mode</span>
+      <select id="mode">
+        <option value="quick_polish">Quick Polish</option>
+        <option value="deep_architect" selected>Deep Architect</option>
+        <option value="coding_agentic">Coding/Agentic</option>
+        <option value="creative">Creative</option>
+        <option value="analytical">Analytical</option>
+      </select>
+    </label>
+    <label class="field-inline" for="toneOrFormat"><span>Tone or format</span><input id="toneOrFormat" type="text" placeholder="optional tone / format preference" /></label>
     <p class="muted tiny">API refinement sends your request and supplied context to the selected provider. Visual templates are shown as editable source.</p>
     <div class="meterbar">
       <div class="meter">
@@ -125,6 +145,7 @@
       <button type="button" role="tab" class="tab" data-view="plaintext" aria-selected="false">Plain text</button>
       <button type="button" role="tab" class="tab" data-view="json" aria-selected="false">JSON</button>
       <button type="button" role="tab" class="tab" data-view="messages" aria-selected="false">Chat messages</button>
+      <button type="button" role="tab" class="tab" data-view="promptforge" aria-selected="false">PromptForge</button>
       <button type="button" role="tab" class="tab" data-view="checklist" aria-selected="false">Prompt QA</button>
     </div>
 
@@ -270,6 +291,7 @@
 </noscript>
 
 <script src="js/visuals.js"></script>
+<script src="js/promptforge.js"></script>
 <script src="js/enhancer.js"></script>
 <script src="js/examples.js"></script>
 <script src="js/guide.js"></script>
