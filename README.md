@@ -188,6 +188,7 @@ js/visuals.js           conservative Mermaid and JSON templates
 js/checklist.js         14-criterion rubric that grades any text 0-100
 js/guide.js             8 rules + 18 playbooks of prompt-writing instruction
 js/examples.js          the 25 worked examples
+docs/PROMPTS.md         12 finished prompts, one per category, copy-paste ready
 js/api.js               provider layer (proxy / OpenAI / OpenRouter / Anthropic / Ollama / custom)
 js/app.js               UI controller
 server.py               static server + /api/enhance proxy (stdlib only)
@@ -196,9 +197,22 @@ test/enhancer.test.js   71 engine + provider assertions
 test/checklist.test.js  24 assertions on the rubric
 test/guide.test.js      15 assertions on the guide content
 test/dom.test.js        18 assertions on markup/JS/CSS contract + WCAG contrast
-test/smoke_server.py    29 HTTP assertions, runs against either server
+test/prompts.test.js    grades every prompt in docs/PROMPTS.md at 90+ on the rubric
+test/smoke_server.py    38 HTTP assertions, runs against either server
 test/mock_upstream.py   fake OpenAI-shaped endpoint for offline integration testing
 ```
+
+## The prompt pack
+
+[`docs/PROMPTS.md`](docs/PROMPTS.md) holds twelve finished prompts — debugging,
+code review, rewrites, hard emails, 30-day plans, option scoring, teaching,
+data analysis, launch copy, CV tailoring, meeting actions and image prompts.
+Fill the `{{PLACEHOLDER}}` slots, paste your material after `SOURCE:`, and
+nothing else is required.
+
+They are not a claim of quality, they are tested: `test/prompts.test.js` runs
+every block through the same 14-criterion rubric the live checklist uses and
+fails the build below 90, so the pack cannot quietly rot.
 
 ## The craft guide
 
